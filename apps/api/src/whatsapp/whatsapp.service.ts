@@ -1,0 +1,132 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { createHmac, timingSafeEqual } from 'crypto';
+import { SYNC_ENTITIES, uuidv7 } from '@simplecrm/shared';
+import { DbService } from '../db/db.service';
+import { decrypt } from '../common/crypto';
+import { serverInsert, serverUpdate } from '../sync/row-store';
+import { JobQueue } from './job-queue';
+
+const CSW_MS = 24 * 3600 * 1000;
+const digits = (s: string) => s.replace(/\D/g, '');
+
+@Injectable()
+export class WhatsappService {
+  private log = new Logger('whatsapp');
+  private queue = new JobQueue<{ tenantId: string; messageId: string }>((d) => this.send(d.tenantId, d.messageId));
+  constructor(private db: DbService) {}
+
+  enqueue(tenantId: string, messageId: string) { this.queue.add({ tenantId, messageId }); }
+
+  // ---------------------------------------------------------------- webhook security
+  verifyChallenge(q: Record<string, string>): string | null {
+    return q['hub.mode'] === 'subscribe' && q['hub.verify_token'] === process.env.WA_VERIFY_TOKEN ? q['hub.challenge'] : null;
+  }
+
+  verifySignature(raw: Buffer | undefined, header: string | undefined): boolean {
+    if (!raw || !header || !process.env.WA_APP_SECRET) return false;
+    const expected = 'sha256=' + createHmac('sha256', process.env.WA_APP_SECRET).update(raw).digest('hex');
+    const a = Buffer.from(expected), b = Buffer.from(header);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  // ---------------------------------------------------------------- inbound
+  /** Processes a Meta webhook payload. Always idempotent (wamid is unique per tenant). */
+  async handleWebhook(payload: any) {
+    for (const entry of payload?.entry ?? []) {
+      for (const ch of entry.changes ?? []) {
+        const v = ch.value;
+        const phoneNumberId = v?.metadata?.phone_number_id as string | undefined;
+        if (!phoneNumberId) continue;
+        const [acct] = await this.db.query(`select tenant_id from whatsapp_accounts where phone_number_id = $1`, [phoneNumberId]);
+        if (!acct) { this.log.warn(`unknown phone_number_id ${phoneNumberId}`); continue; }
+        const tenantId = acct.tenant_id as string;
+        for (const m of v.messages ?? []) await this.onInbound(tenantId, m, v.contacts?.[0]?.profile?.name);
+        for (const s of v.statuses ?? []) await this.onStatus(tenantId, s);
+      }
+    }
+  }
+
+  private async onInbound(tenantId: string, m: any, profileName?: string) {
+    const from = digits(String(m.from ?? ''));
+    if (!from) return;
+    const body = m.type === 'text' ? String(m.text?.body ?? '') : `[${m.type}]`;
+    await this.db.tx(tenantId, async (c) => {
+      const dup = await c.query(`select 1 from messages where wa_message_id = $1`, [m.id]);
+      if (dup.rowCount) return;
+
+      let lead = (await c.query(
+        `select id, owner_id from leads where deleted_at is null and regexp_replace(coalesce(phone,''), '\\D', '', 'g') like '%' || right($1, 10) limit 1`, [from])).rows[0];
+      if (!lead) {
+        const owner = (await c.query(`select id from users where role = 'owner' and status = 'active' order by created_at limit 1`)).rows[0];
+        const id = uuidv7();
+        await serverInsert(c, tenantId, 'leads', id, {
+          name: profileName ?? `+${from}`, phone: `+${from}`, source: 'WhatsApp', stage: 'New', temp: 'Warm',
+          valueMinor: 0, currency: 'INR', tags: [], ownerId: owner.id,
+        });
+        lead = { id, owner_id: owner.id };
+      }
+      // opt-out keywords
+      const stop = /^(stop|unsubscribe)$/i.test(body.trim());
+      await serverUpdate(c, tenantId, 'leads', lead.id, {
+        lastInboundAt: new Date().toISOString(), ...(stop ? { waOptIn: false } : {}),
+      });
+      await serverInsert(c, tenantId, 'messages', uuidv7(), {
+        leadId: lead.id, body, direction: 'in', status: 'received', waMessageId: m.id, ownerId: lead.owner_id,
+      });
+    });
+  }
+
+  private async onStatus(tenantId: string, s: any) {
+    const status = ({ sent: 'sent', delivered: 'delivered', read: 'read', failed: 'failed' } as Record<string, string>)[s.status];
+    if (!status) return;
+    await this.db.tx(tenantId, async (c) => {
+      const r = (await c.query(`select id, status from messages where wa_message_id = $1`, [s.id])).rows[0];
+      if (!r) return;
+      const rank = ['queued', 'sent', 'delivered', 'read'];
+      if (status !== 'failed' && rank.indexOf(status) <= rank.indexOf(r.status)) return; // webhooks can arrive out of order
+      await serverUpdate(c, tenantId, 'messages', r.id, { status, ...(status === 'failed' ? { error: s.errors?.[0]?.title ?? 'failed' } : {}) });
+    });
+  }
+
+  // ---------------------------------------------------------------- outbound
+  /** Sends one queued message, enforcing opt-in and the 24h customer-service window. */
+  async send(tenantId: string, messageId: string) {
+    const ctx = await this.db.tx(tenantId, async (c) => {
+      const m = (await c.query(`select * from messages where id = $1`, [messageId])).rows[0];
+      if (!m || m.status !== 'queued') return null;
+      const lead = (await c.query(`select phone, wa_opt_in, last_inbound_at from leads where id = $1`, [m.lead_id])).rows[0];
+      return { m, lead };
+    });
+    if (!ctx) return;
+    const { m, lead } = ctx;
+    const fail = (error: string) => this.db.tx(tenantId, (c) => serverUpdate(c, tenantId, 'messages', messageId, { status: 'failed', error }));
+
+    if (!lead?.phone) return fail('lead_has_no_phone');
+    const [acct] = await this.db.query(`select phone_number_id, token_enc from whatsapp_accounts where tenant_id = $1`, [tenantId]);
+    if (!acct) return fail('whatsapp_not_connected');
+
+    const inWindow = lead.last_inbound_at && Date.now() - new Date(lead.last_inbound_at).getTime() < CSW_MS;
+    const isTemplate = !!m.template_name;
+    if (!isTemplate && !inWindow) return fail('outside_24h_window_use_template');
+    if (isTemplate && !lead.wa_opt_in && !inWindow) return fail('no_opt_in');
+
+    const body = isTemplate
+      ? { messaging_product: 'whatsapp', to: digits(lead.phone), type: 'template',
+          template: { name: m.template_name, language: { code: 'en' },
+            components: m.template_vars?.length ? [{ type: 'body', parameters: m.template_vars.map((t: string) => ({ type: 'text', text: t })) }] : [] } }
+      : { messaging_product: 'whatsapp', to: digits(lead.phone), type: 'text', text: { body: m.body } };
+
+    const res = await fetch(`https://graph.facebook.com/${process.env.WA_GRAPH_VERSION ?? 'v21.0'}/${acct.phone_number_id}/messages`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${decrypt(acct.token_enc)}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (res.status >= 500 || res.status === 429) throw new Error(`whatsapp transient ${res.status}`); // queue retries
+    const json: any = await res.json().catch(() => ({}));
+    if (!res.ok) return fail(json?.error?.message ?? `http_${res.status}`);
+    await this.db.tx(tenantId, (c) => serverUpdate(c, tenantId, 'messages', messageId, { status: 'sent', waMessageId: json.messages?.[0]?.id }));
+  }
+}
+
+void SYNC_ENTITIES; // keep import for future template sync

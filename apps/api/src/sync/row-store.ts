@@ -1,0 +1,52 @@
+import type { PoolClient } from 'pg';
+import { Hlc, SYNC_ENTITIES, applyPatchLww, camelToSnake, type SyncRow } from '@simplecrm/shared';
+
+/** Server-side clock. `receive()` is called for every client HLC so server writes always order after them. */
+export const serverClock = new Hlc('server');
+
+const JSON_COLS = new Set(['tags', 'template_vars']);
+export const toCol = (col: string, v: unknown) =>
+  JSON_COLS.has(col) && v !== null && v !== undefined ? JSON.stringify(v) : v;
+
+/** DB row (snake_case) -> wire row (camelCase) containing only fields clients may see. */
+export function rowToSync(entity: string, r: Record<string, any>): SyncRow {
+  const def = SYNC_ENTITIES[entity];
+  const out: SyncRow = { id: r.id, _clocks: r.field_clocks ?? {}, deletedAt: r.deleted_at?.toISOString?.() ?? null };
+  for (const f of new Set([...def.writable, ...def.readonly, def.ownerField])) {
+    if (f === 'deletedAt') continue;
+    const v = r[camelToSnake(f)];
+    if (v !== undefined) out[f] = v instanceof Date ? v.toISOString() : v;
+  }
+  return out;
+}
+
+export async function logChange(c: PoolClient, tenantId: string, entity: string, rowId: string, before: string | null, after: string | null) {
+  await c.query(`insert into change_log(tenant_id, entity, row_id, owner_before, owner_after) values($1,$2,$3,$4,$5)`,
+    [tenantId, entity, rowId, before, after]);
+}
+
+/** Server-originated update (webhooks, workers). Stamps field clocks so clients accept it, and logs the change. */
+export async function serverUpdate(c: PoolClient, tenantId: string, entity: string, rowId: string, patch: Record<string, unknown>) {
+  const def = SYNC_ENTITIES[entity];
+  const row = (await c.query(`select * from ${def.table} where id = $1 for update`, [rowId])).rows[0];
+  if (!row) return;
+  const current = rowToSync(entity, row);
+  const next = applyPatchLww(current, patch, serverClock.next());
+  const changed = Object.keys(next._clocks).filter((f) => next._clocks[f] !== current._clocks[f]);
+  if (!changed.length) return;
+  const sets = changed.map((f, i) => `${camelToSnake(f)} = $${i + 3}`);
+  await c.query(`update ${def.table} set ${sets.join(', ')}, field_clocks = $1, updated_at = now() where id = $2`,
+    [JSON.stringify(next._clocks), rowId, ...changed.map((f) => toCol(camelToSnake(f), next[f]))]);
+  const owner = row[camelToSnake(def.ownerField)] as string;
+  await logChange(c, tenantId, entity, rowId, owner, (next[def.ownerField] as string) ?? owner);
+}
+
+export async function serverInsert(c: PoolClient, tenantId: string, entity: string, id: string, fields: Record<string, unknown>) {
+  const def = SYNC_ENTITIES[entity];
+  const next = applyPatchLww({ id, _clocks: {} } as SyncRow, fields, serverClock.next());
+  const names = Object.keys(next._clocks);
+  const cols = ['id', 'tenant_id', ...names.map(camelToSnake), 'field_clocks'];
+  const vals = [id, tenantId, ...names.map((f) => toCol(camelToSnake(f), next[f])), JSON.stringify(next._clocks)];
+  await c.query(`insert into ${def.table}(${cols.join(',')}) values(${vals.map((_, i) => `$${i + 1}`).join(',')})`, vals);
+  await logChange(c, tenantId, entity, id, null, fields[def.ownerField] as string);
+}

@@ -1,0 +1,17 @@
+/**
+ * Minimal in-process job queue with retry/backoff so the module works with zero infra.
+ * M8: replace the body of `add` with BullMQ (`new Queue('whatsapp', {connection: REDIS_URL})`)
+ * and move `process` into a Worker; the interface stays the same.
+ */
+export class JobQueue<T> {
+  constructor(private handler: (data: T, attempt: number) => Promise<void>, private maxAttempts = 4) {}
+  add(data: T, attempt = 1): void {
+    setTimeout(async () => {
+      try { await this.handler(data, attempt); }
+      catch (e) {
+        if (attempt < this.maxAttempts) this.add(data, attempt + 1);
+        else console.error('job failed permanently', e);
+      }
+    }, attempt === 1 ? 0 : 2 ** attempt * 1000);
+  }
+}

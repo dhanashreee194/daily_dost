@@ -1,0 +1,74 @@
+import { Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, BadRequestException } from '@nestjs/common';
+import { SYNC_ENTITIES, canOnRow, uuidv7, type Permission } from '@simplecrm/shared';
+import { Ctx, RequestCtx } from '../auth/decorators';
+import { DbService } from '../db/db.service';
+import { SyncService } from '../sync/sync.service';
+import { rowToSync, serverClock } from '../sync/row-store';
+
+
+/**
+ * Generic online REST over the synced entities: /v1/records/leads, /tasks, /notes, /messages.
+ * Writes reuse SyncService.applyMutation, so REST and sync can never disagree on RBAC or merge rules.
+ * (Reference implementation for new modules; add bespoke controllers where REST needs richer queries.)
+ */
+@Controller('v1/records/:entity')
+export class RecordsController {
+  constructor(private db: DbService, private sync: SyncService) {}
+
+  private def(entity: string) {
+    const d = SYNC_ENTITIES[entity];
+    if (!d) throw new NotFoundException('unknown entity');
+    return d;
+  }
+
+  @Get()
+  list(@Ctx() ctx: RequestCtx, @Param('entity') entity: string, @Query('limit') limit = '50', @Query('offset') offset = '0') {
+    this.def(entity);
+    return this.db.tx(ctx.tenantId, async (c) => {
+      const rows = await this.sync.listVisible(c, entity, ctx.actor, { limit: Math.min(Number(limit) || 50, 200), offset: Number(offset) || 0 });
+      if (!rows) throw new NotFoundException(); // no read permission: do not reveal the entity
+      return rows;
+    });
+  }
+
+  @Get(':id')
+  get(@Ctx() ctx: RequestCtx, @Param('entity') entity: string, @Param('id', ParseUUIDPipe) id: string) {
+    const d = this.def(entity);
+    return this.db.tx(ctx.tenantId, async (c) => {
+      const r = (await c.query(`select * from ${d.table} where id = $1 and deleted_at is null`, [id])).rows[0];
+      const owner = r?.[d.ownerField.replace(/[A-Z]/g, (m) => '_' + m.toLowerCase())];
+      if (!r || !canOnRow(ctx.actor, `${d.resource}:read` as Permission, owner)) throw new NotFoundException();
+      return rowToSync(entity, r);
+    });
+  }
+
+  @Post()
+  create(@Ctx() ctx: RequestCtx, @Param('entity') entity: string, @Body() body: Record<string, unknown>) {
+    return this.write(ctx, entity, (body.id as string) ?? uuidv7(), 'upsert', body);
+  }
+
+  @Patch(':id')
+  update(@Ctx() ctx: RequestCtx, @Param('entity') entity: string, @Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>) {
+    return this.write(ctx, entity, id, 'upsert', body);
+  }
+
+  @Delete(':id')
+  remove(@Ctx() ctx: RequestCtx, @Param('entity') entity: string, @Param('id', ParseUUIDPipe) id: string) {
+    return this.write(ctx, entity, id, 'delete');
+  }
+
+  private async write(ctx: RequestCtx, entity: string, rowId: string, op: 'upsert' | 'delete', patch?: Record<string, unknown>) {
+    const d = this.def(entity);
+    const after: Array<() => void> = [];
+    const result = await this.db.tx(ctx.tenantId, async (c) => {
+      const res = await this.sync.applyMutation(c, ctx.tenantId, ctx.actor,
+        { id: `rest-${uuidv7()}`, entity, rowId, op, patch, hlc: serverClock.next() }, after);
+      if (res.status === 'rejected') return res;
+      const r = (await c.query(`select * from ${d.table} where id = $1`, [rowId])).rows[0];
+      return { ...res, row: r ? rowToSync(entity, r) : null };
+    });
+    if (result.status === 'rejected') throw new BadRequestException(`rejected: ${result.reason}`);
+    after.forEach((f) => f());
+    return result;
+  }
+}

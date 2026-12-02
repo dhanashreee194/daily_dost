@@ -1,0 +1,31 @@
+{
+  "name": "simplecrm",
+  "private": true,
+  "version": "0.1.0",
+  "description": "SimpleCRM monorepo: API, web/desktop, mobile, shared packages",
+  "workspaces": [
+    "apps/api",
+    "apps/web",
+    "apps/desktop",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:up": "docker compose up -d db redis minio",
+    "db:migrate": "npm run migrate -w @simplecrm/api",
+    "db:seed": "npm run seed -w @simplecrm/api",
+    "desktop:dev": "npm run tauri dev -w @simplecrm/desktop",
+    "desktop:build": "npm run tauri build -w @simplecrm/desktop"
+  },
+  "devDependencies": {
+    "turbo": "^2.3.0",
+    "typescript": "^5.6.3"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "npm@11.6.0"
+}

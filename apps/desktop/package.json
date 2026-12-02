@@ -1,0 +1,11 @@
+{
+  "name": "@simplecrm/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "tauri": "tauri",
+    "typecheck": "echo \"desktop: Rust shell, nothing to typecheck\"",
+    "build": "echo \"use: npm run desktop:build (needs Rust toolchain)\""
+  },
+  "devDependencies": { "@tauri-apps/cli": "^2.1.0" }
+}

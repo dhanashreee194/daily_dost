@@ -1,0 +1,103 @@
+import { z } from 'zod';
+import type { Resource } from './rbac';
+
+export const DEFAULT_STAGES = ['New', 'Talking', 'Interested', 'Proposal', 'Negotiation', 'Won', 'Lost'] as const;
+export const OPEN_STAGES = DEFAULT_STAGES.filter((s) => s !== 'Won' && s !== 'Lost');
+export const TEMPERATURES = ['Hot', 'Warm', 'Cold'] as const;
+
+export const leadPatchSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    company: z.string().max(200).nullable(),
+    phone: z.string().regex(/^\+?[0-9 ()-]{6,20}$/).nullable(), // normalise to E.164 server-side
+    email: z.string().email().nullable(),
+    interest: z.string().max(300).nullable(),
+    source: z.string().max(80).nullable(),
+    stage: z.enum(DEFAULT_STAGES),
+    temp: z.enum(TEMPERATURES),
+    valueMinor: z.number().int().nonnegative(), // paise/cents
+    currency: z.string().length(3),
+    nextAction: z.string().max(300).nullable(),
+    nextActionAt: z.string().datetime().nullable(),
+    note: z.string().max(5000).nullable(),
+    lostReason: z.string().max(300).nullable(),
+    tags: z.array(z.string().max(40)).max(30),
+    waOptIn: z.boolean(),
+    ownerId: z.string().uuid(),
+    deletedAt: z.string().datetime().nullable(),
+  })
+  .partial();
+
+export const taskPatchSchema = z
+  .object({
+    title: z.string().trim().min(1).max(300),
+    dueAt: z.string().datetime().nullable(),
+    priority: z.enum(['low', 'normal', 'high']),
+    status: z.enum(['open', 'done']),
+    assigneeId: z.string().uuid(),
+    leadId: z.string().uuid().nullable(),
+    deletedAt: z.string().datetime().nullable(),
+  })
+  .partial();
+
+export const notePatchSchema = z
+  .object({
+    leadId: z.string().uuid(),
+    body: z.string().trim().min(1).max(5000),
+    kind: z.enum(['note', 'call', 'meeting']),
+    authorId: z.string().uuid(),
+    deletedAt: z.string().datetime().nullable(),
+  })
+  .partial();
+
+/** Outbound WhatsApp message created by a client; server fixes direction/status. */
+export const messagePatchSchema = z
+  .object({
+    leadId: z.string().uuid(),
+    body: z.string().max(4096),
+    templateName: z.string().max(100).nullable(),
+    templateVars: z.array(z.string()).max(20).nullable(),
+  })
+  .partial();
+
+export interface SyncEntityDef {
+  /** SQL table */
+  table: string;
+  /** RBAC resource */
+  resource: Resource;
+  /** column holding the owner used for own/team scoping */
+  ownerField: string;
+  /** fields a client may write (camelCase; column = snake_case) */
+  writable: string[];
+  /** extra fields sent to clients but never accepted from them */
+  readonly: string[];
+  schema: z.ZodTypeAny;
+}
+
+export const SYNC_ENTITIES: Record<string, SyncEntityDef> = {
+  leads: {
+    table: 'leads', resource: 'lead', ownerField: 'ownerId',
+    writable: Object.keys(leadPatchSchema.shape),
+    readonly: ['lastInboundAt'], schema: leadPatchSchema,
+  },
+  tasks: {
+    table: 'tasks', resource: 'task', ownerField: 'assigneeId',
+    writable: Object.keys(taskPatchSchema.shape),
+    readonly: [], schema: taskPatchSchema,
+  },
+  notes: {
+    table: 'notes', resource: 'note', ownerField: 'authorId',
+    writable: Object.keys(notePatchSchema.shape),
+    readonly: [], schema: notePatchSchema,
+  },
+  messages: {
+    table: 'messages', resource: 'message', ownerField: 'ownerId',
+    writable: Object.keys(messagePatchSchema.shape),
+    readonly: ['direction', 'status', 'waMessageId', 'error', 'ownerId', 'createdAt'],
+    schema: messagePatchSchema,
+  },
+};
+
+export type EntityName = keyof typeof SYNC_ENTITIES;
+export const camelToSnake = (s: string) => s.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
+export const snakeToCamel = (s: string) => s.replace(/_([a-z])/g, (_, c) => c.toUpperCase());

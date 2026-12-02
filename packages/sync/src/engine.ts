@@ -1,0 +1,136 @@
+import {
+  Hlc, SYNC_PROTOCOL, applyPatchLww, mergeRows, uuidv7,
+  type Mutation, type PullResponse, type PushRequest, type PushResponse, type SyncRow,
+} from '@simplecrm/shared';
+
+/** Implemented per platform: Dexie (web/desktop), SQLite (mobile), Memory (tests). */
+export interface StorageAdapter {
+  getRow(entity: string, id: string): Promise<SyncRow | undefined>;
+  putRow(entity: string, row: SyncRow): Promise<void>;
+  deleteRow(entity: string, id: string): Promise<void>;
+  listRows(entity: string): Promise<SyncRow[]>;
+  outboxAdd(m: Mutation): Promise<void>;
+  outboxAll(): Promise<Mutation[]>;
+  outboxRemove(ids: string[]): Promise<void>;
+  metaGet(key: string): Promise<string | undefined>;
+  metaSet(key: string, value: string): Promise<void>;
+}
+
+export interface Transport {
+  push(req: PushRequest): Promise<PushResponse>;
+  pull(cursor: number, limit: number): Promise<PullResponse>;
+}
+
+export type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error';
+export interface SyncEvents {
+  onStatus?: (s: SyncStatus, pending: number) => void;
+  onRejected?: (m: Mutation, reason: string) => void;
+  onWipe?: () => void;
+  onChange?: (entity: string) => void;
+}
+
+export class SyncEngine {
+  private hlc!: Hlc;
+  private running: Promise<void> | null = null;
+  private ready: Promise<void>;
+
+  constructor(
+    private readonly storage: StorageAdapter,
+    private readonly transport: Transport,
+    private readonly deviceId: string,
+    private readonly events: SyncEvents = {},
+  ) {
+    this.ready = this.init();
+  }
+
+  private async init() {
+    this.hlc = new Hlc(this.deviceId, await this.storage.metaGet('hlc'));
+  }
+
+  /** Apply locally first, queue for push. Works offline. Returns the new row. */
+  async mutate(entity: string, rowId: string, patch: Record<string, unknown>): Promise<SyncRow> {
+    await this.ready;
+    const hlc = this.hlc.next();
+    const current = (await this.storage.getRow(entity, rowId)) ?? { id: rowId, _clocks: {} };
+    const next = applyPatchLww(current, patch, hlc);
+    await this.storage.putRow(entity, next);
+    await this.storage.outboxAdd({ id: uuidv7(), entity, rowId, op: 'upsert', patch, hlc });
+    await this.storage.metaSet('hlc', this.hlc.last);
+    this.events.onChange?.(entity);
+    void this.sync().catch(() => undefined);
+    return next;
+  }
+
+  create(entity: string, patch: Record<string, unknown>): Promise<SyncRow> {
+    return this.mutate(entity, uuidv7(), patch);
+  }
+
+  /** Soft delete (tombstone) so it propagates to other devices. */
+  remove(entity: string, rowId: string) {
+    return this.mutate(entity, rowId, { deletedAt: new Date().toISOString() });
+  }
+
+  /** Push outbox then pull until caught up. Safe to call concurrently. */
+  sync(): Promise<void> {
+    if (this.running) return this.running;
+    this.running = this.runSync().finally(() => { this.running = null; });
+    return this.running;
+  }
+
+  private async emit(status: SyncStatus) {
+    this.events.onStatus?.(status, (await this.storage.outboxAll()).length);
+  }
+
+  private async runSync() {
+    await this.ready;
+    await this.emit('syncing');
+    try {
+      await this.push();
+      await this.pull();
+      await this.emit('idle');
+    } catch (e) {
+      const offline = e instanceof TypeError || (e as { code?: string })?.code === 'OFFLINE';
+      await this.emit(offline ? 'offline' : 'error');
+      throw e;
+    }
+  }
+
+  private async push() {
+    for (;;) {
+      const batch = (await this.storage.outboxAll()).slice(0, 100);
+      if (!batch.length) return;
+      const res = await this.transport.push({ protocol: SYNC_PROTOCOL, deviceId: this.deviceId, mutations: batch });
+      const byId = new Map(batch.map((m) => [m.id, m]));
+      for (const r of res.results) {
+        if (r.status === 'rejected') this.events.onRejected?.(byId.get(r.id)!, r.reason ?? 'rejected');
+      }
+      // applied, duplicate and rejected are all final => drop from outbox
+      await this.storage.outboxRemove(res.results.map((r) => r.id));
+    }
+  }
+
+  private async pull() {
+    let cursor = Number((await this.storage.metaGet('cursor')) ?? 0);
+    for (;;) {
+      const res = await this.transport.pull(cursor, 500);
+      if (res.wipe) { this.events.onWipe?.(); return; }
+      const pending = await this.storage.outboxAll();
+      const touched = new Set<string>();
+      for (const ch of res.changes) {
+        touched.add(ch.entity);
+        if (ch.deleted) { await this.storage.deleteRow(ch.entity, ch.row.id); continue; }
+        const local = await this.storage.getRow(ch.entity, ch.row.id);
+        let merged = local ? mergeRows(local, ch.row) : ch.row;
+        // keep un-pushed local edits on top of what we just pulled
+        for (const m of pending) {
+          if (m.entity === ch.entity && m.rowId === ch.row.id && m.patch) merged = applyPatchLww(merged, m.patch, m.hlc);
+        }
+        await this.storage.putRow(ch.entity, merged);
+      }
+      cursor = res.nextCursor;
+      await this.storage.metaSet('cursor', String(cursor));
+      touched.forEach((e) => this.events.onChange?.(e));
+      if (!res.hasMore) return;
+    }
+  }
+}

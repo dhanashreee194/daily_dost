@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SimpleCRM architecture</title>
+<style>body{font-family:system-ui,sans-serif;max-width:1100px;margin:24px auto;padding:0 16px;color:#1f2933}h1,h2{letter-spacing:-.5px}.card{border:1px solid #e6e8e4;border-radius:14px;padding:16px;margin:18px 0;overflow:auto}</style></head>
+<body>
+<h1>SimpleCRM — architecture</h1>
+<p>Rendered with Mermaid (needs internet once to load the library). The same diagrams are in <code>02-architecture.md</code> and render on GitHub.</p>
+<h2>System context</h2><div class="card"><pre class="mermaid">
+flowchart LR
+  subgraph Clients["Clients (offline-first)"]
+    W["Web PWA<br/>React + Dexie"]
+    D["Desktop Win/Mac<br/>Tauri + same web build"]
+    M["Mobile iOS/Android<br/>Expo + SQLite"]
+  end
+  subgraph Cloud["Cloud (single VPS → scalable)"]
+    GW["Caddy / CDN"]
+    API["NestJS API<br/>REST + Sync"]
+    WK["Worker<br/>WhatsApp, AI, campaigns"]
+    PG[("PostgreSQL + RLS")]
+    RD[("Redis")]
+    S3[("R2 / MinIO")]
+  end
+  subgraph Ext["External"]
+    WA["WhatsApp Cloud API"]
+    LLM["LLM provider"]
+    PUSH["FCM / APNs"]
+  end
+  W & D & M -- "HTTPS /v1 + /sync" --> GW --> API
+  API --> PG
+  API --> RD
+  API --> S3
+  WK --> PG
+  WK --> RD
+  WK -- "send" --> WA
+  WA -- "webhooks" --> GW
+  WK -- "prompts" --> LLM
+  WK --> PUSH
+</pre></div>
+<h2>Offline-first client</h2><div class="card"><pre class="mermaid">
+flowchart TB
+  UI["UI (React DOM / React Native)"] --> HK["Hooks / view-models"] --> DOM["@simplecrm/shared<br/>entities · RBAC · HLC · scoring"]
+  HK --> SY["@simplecrm/sync<br/>SyncEngine · outbox · cursor"]
+  SY --> SA{{"StorageAdapter"}}
+  SA --> DX["Dexie / IndexedDB<br/>web + desktop"]
+  SA --> SQ["SQLite<br/>mobile"]
+  SY --> TR{{"HTTP transport"}} --> API["API /v1/sync/push · pull"]
+</pre></div>
+<h2>WhatsApp flow</h2><div class="card"><pre class="mermaid">
+sequenceDiagram
+  participant U as User (offline or online)
+  participant API
+  participant Q as Queue
+  participant M as Meta Cloud API
+  participant C as Customer
+  U->>API: sync push: message{queued}
+  API->>Q: enqueue
+  Q->>Q: check opt-in + 24h window
+  Q->>M: send
+  M-->>C: deliver
+  M->>API: webhook statuses (signed)
+  API-->>U: next pull: ticks update
+  C->>M: reply
+  M->>API: webhook message → match/create lead
+</pre></div>
+<script type="module">import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.esm.min.mjs';mermaid.initialize({startOnLoad:true});</script>
+</body></html>

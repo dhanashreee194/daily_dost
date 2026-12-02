@@ -1,0 +1,25 @@
+import { Controller, Get, Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { AuthModule } from './auth/auth.module';
+import { Public } from './auth/decorators';
+import { DbModule } from './db/db.module';
+import { MarketingModule } from './marketing/marketing.module';
+import { RecordsModule } from './records/records.module';
+import { SyncModule } from './sync/sync.module';
+import { WhatsappModule } from './whatsapp/whatsapp.module';
+
+@Controller('health')
+class HealthController {
+  @Public() @Get() ok() { return { ok: true, time: new Date().toISOString() }; }
+}
+
+@Module({
+  imports: [
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
+    DbModule, AuthModule, SyncModule, RecordsModule, WhatsappModule, MarketingModule,
+  ],
+  controllers: [HealthController],
+  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+})
+export class AppModule {}
