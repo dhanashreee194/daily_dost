@@ -65,7 +65,7 @@ jobs:
           done
           curl -fsS http://localhost:3000/health || { echo '--- api did not start ---'; cat /tmp/api.log; exit 1; }
 
-      - name: Black-box suite (30 checks)
+      - name: Black-box suite (40 checks)
         env:
           API: http://localhost:3000
           SEED_PASSWORD: Demo@12345

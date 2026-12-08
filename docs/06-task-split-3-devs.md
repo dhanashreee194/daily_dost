@@ -39,9 +39,11 @@ i18n, OpenAPI docs, observability, campaigns, template manager, media messages, 
 
 ### Seven things to settle before the first ticket
 
-1. **CI does not protect any of the behaviour the README promises.** `.github/workflows/ci.yml` runs
-   `typecheck`, `test`, `build`. The 30-check black-box suite is `apps/api/test/e2e-smoke.mjs`, needs a live
-   Postgres, and runs on nobody's machine automatically. → **A1, first ticket of S1.**
+*Written against the initial commit. Items 1, 6 and 7 were closed in S1 — see §11.*
+
+1. ~~**CI does not protect any of the behaviour the README promises.**~~ **Done (A1, S1.)** It ran only
+   `typecheck`, `test`, `build`; the black-box suite needed a live Postgres and ran on nobody's machine.
+   CI now runs it against a Postgres service container on every push and pull request, 40 checks.
 2. **Pipeline stages are a hard-coded zod enum** (`DEFAULT_STAGES` in `packages/shared/src/entities.ts`)
    while FR-LEAD-02 requires per-tenant stages. Making them configurable is a breaking contract change
    that touches all three clients. → **A16, scheduled S4, before kanban and reports group by stage.**
@@ -51,10 +53,10 @@ i18n, OpenAPI docs, observability, campaigns, template manager, media messages, 
 4. **The WhatsApp job queue is in-process** (`apps/api/src/whatsapp/job-queue.ts`). An API restart loses
    every queued outbound message. → **A24.**
 5. **`change_log` and `applied_mutations` grow forever.** Pull reads `change_log` on every sync. → **A22.**
-6. **`apps/mobile` is outside the npm workspace on purpose**, so it is never typechecked or built in CI and
-   `@simplecrm/shared` resolution rests on `metro.config.js`. → **C12, S1.**
-7. **Phone numbers are not E.164.** WhatsApp lead matching uses "last 10 digits", which collides across
-   countries and is wrong for landlines. → **A14.**
+6. ~~**`apps/mobile` is outside the npm workspace**, so it is never typechecked in CI.~~ **Done (C12, S1.)**
+   It still sits outside the workspace on purpose; it now has a lockfile and its own CI job.
+7. ~~**Phone numbers are not E.164.**~~ **Done (A14, S1.)** Stored E.164 from the tenant's `defaultRegion`,
+   WhatsApp matches the whole number, and existing rows are normalised by `npm run db:backfill:phones`.
 
 ---
 
