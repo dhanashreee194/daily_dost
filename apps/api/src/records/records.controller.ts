@@ -21,13 +21,25 @@ export class RecordsController {
     return d;
   }
 
+  /**
+   * A30 · `GET /v1/records/:entity?limit&cursor&sort&dir&q&ownerId&updatedSince&<filters>`
+   *
+   * Returns `{ items, nextCursor, hasMore }`. Keep passing `nextCursor` back as `cursor` until it
+   * is null; there is no page number, because rows move while a long list is being read.
+   * Unknown query keys are ignored, and only the columns in SyncService's own allow-lists are
+   * ever filtered or sorted on — nothing from the query string reaches SQL as an identifier.
+   */
   @Get()
-  list(@Ctx() ctx: RequestCtx, @Param('entity') entity: string, @Query('limit') limit = '50', @Query('offset') offset = '0') {
+  list(@Ctx() ctx: RequestCtx, @Param('entity') entity: string, @Query() query: Record<string, string>) {
     this.def(entity);
+    const { limit, cursor, sort, dir, q, ownerId, updatedSince, offset, ...filters } = query;
     return this.db.tx(ctx.tenantId, async (c) => {
-      const rows = await this.sync.listVisible(c, entity, ctx.actor, { limit: Math.min(Number(limit) || 50, 200), offset: Number(offset) || 0 });
-      if (!rows) throw new NotFoundException(); // no read permission: do not reveal the entity
-      return rows;
+      const page = await this.sync.listVisible(c, entity, ctx.actor, {
+        limit: Math.min(Math.max(Number(limit) || 50, 1), 200),
+        cursor, sort, dir: dir === 'asc' ? 'asc' : 'desc', q, ownerId, updatedSince, filters,
+      });
+      if (!page) throw new NotFoundException(); // no read permission: do not reveal the entity
+      return page;
     });
   }
 

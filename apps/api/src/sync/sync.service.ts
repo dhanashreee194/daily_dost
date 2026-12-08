@@ -1,9 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import {
-  SYNC_ENTITIES, SYNC_PROTOCOL, applyPatchLww, camelToSnake, can, canOnRow, isReadOnlyEntity, parseHlc, uuidv7, visibleOwnerIds,
+  MIN_SYNC_PROTOCOL, SYNC_ENTITIES, SYNC_PROTOCOL, applyPatchLww, camelToSnake, can, canOnRow, isReadOnlyEntity, parseHlc, uuidv7, visibleOwnerIds,
   type Actor, type Mutation, type Resource, type MutationResult, type Permission, type PulledChange, type PullResponse,
-  type PushResponse, type SyncRow,
+  type Page, type PushResponse, type SyncRow,
 } from '@simplecrm/shared';
 import { DbService } from '../db/db.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
@@ -17,16 +17,103 @@ const MAX_CLOCK_SKEW_MS = 24 * 3600 * 1000;
 const permFor = (res: Resource, action: 'create' | 'update' | 'delete'): Permission =>
   (res === 'message' ? 'message:send' : `${res}:${action}`) as Permission;
 
-export class UpgradeRequired extends Error {}
+export class UpgradeRequired extends Error {
+  constructor(readonly yours: number) { super('client upgrade required'); }
+  get body() {
+    return {
+      error: 'upgrade_required' as const,
+      yours: this.yours, current: SYNC_PROTOCOL, minimum: MIN_SYNC_PROTOCOL,
+      message: `this build speaks sync protocol ${this.yours}; the server needs ${MIN_SYNC_PROTOCOL}–${SYNC_PROTOCOL}. Update the app.`,
+    };
+  }
+}
+
+/** A19 · Accepts anything the server can still merge safely, and nothing else. */
+export const protocolOk = (p: number) => Number.isInteger(p) && p >= MIN_SYNC_PROTOCOL && p <= SYNC_PROTOCOL;
+
+export interface ListOptions {
+  limit: number;
+  cursor?: string;
+  sort?: string;
+  dir?: 'asc' | 'desc';
+  q?: string;
+  ownerId?: string;
+  updatedSince?: string;
+  filters?: Record<string, string | undefined>;
+}
+
+/** What `?q=` searches, per entity. One column each: this is a list filter, not full-text search. */
+const SEARCHABLE: Record<string, string> = { leads: 'name', tasks: 'title', notes: 'body', messages: 'body' };
+
+/** Equality filters a client may ask for. Anything else is ignored rather than passed to SQL. */
+const FILTERABLE: Record<string, string[]> = {
+  leads: ['stage', 'temp', 'source', 'currency'],
+  tasks: ['status', 'priority', 'leadId'],
+  notes: ['kind', 'leadId'],
+  messages: ['direction', 'status', 'leadId'],
+};
+
+const SORTABLE: Record<string, string[]> = {
+  default: ['updatedAt', 'createdAt'],
+  leads: ['updatedAt', 'createdAt', 'name', 'valueMinor', 'stage'],
+  tasks: ['updatedAt', 'createdAt', 'dueAt', 'priority'],
+  notes: ['updatedAt', 'createdAt'],
+  messages: ['updatedAt', 'createdAt'],
+};
+
+/** `<sort value>|<id>`, base64url so it survives a query string and is obviously opaque. */
+const encodeCursor = (value: unknown, id: string) =>
+  Buffer.from(`${value instanceof Date ? value.toISOString() : String(value ?? '')}|${id}`).toString('base64url');
+
+function decodeCursor(cursor?: string): { value: string; id: string } | null {
+  if (!cursor) return null;
+  const [value, id] = Buffer.from(cursor, 'base64url').toString().split('|');
+  return id ? { value, id } : null;
+}
 
 @Injectable()
 export class SyncService {
   private log = new Logger('sync');
   constructor(private db: DbService, private wa: WhatsappService, private settings: TenantSettingsService) {}
 
+  /**
+   * A8 · Who decides whether a row may be seen.
+   *
+   * For a lead or a task that is the row's own owner. For a note or a message it is the owner of
+   * the lead they hang off: the note belongs to the conversation, not to whoever typed it. A row
+   * whose parent cannot be found (a note pushed before its lead arrives) falls back to its author,
+   * and is re-logged the moment the lead shows up.
+   */
+  private async visibilityOwner(c: PoolClient, entity: string, row: Record<string, unknown>): Promise<string | null> {
+    const def = SYNC_ENTITIES[entity];
+    const own = (row[camelToSnake(def.ownerField)] as string) ?? null;
+    if (!def.visibility) return own;
+    const parentId = row[def.visibility.parentColumn] as string | undefined;
+    if (!parentId) return own;
+    const p = (await c.query(`select owner_id from ${def.visibility.parentTable} where id = $1`, [parentId])).rows[0];
+    return (p?.owner_id as string) ?? own;
+  }
+
+  /**
+   * A8 · Everything hanging off a lead changes hands with it: the new owner pulls the notes and
+   * the conversation, the old owner gets a scope-delete for them. Stage history carries its own
+   * owner column (A12); notes and messages are judged through the lead, so they need no column
+   * change — only a change_log entry, which is what makes both devices re-evaluate them.
+   */
+  private async reassignChildren(c: PoolClient, tenantId: string, leadId: string, oldOwner: string | null, newOwner: string) {
+    const hist = await c.query(`select id from lead_stage_history where lead_id = $1 and owner_id <> $2`, [leadId, newOwner]);
+    for (const r of hist.rows) await serverUpdate(c, tenantId, 'leadStageHistory', r.id, { ownerId: newOwner });
+
+    for (const [entity, def] of Object.entries(SYNC_ENTITIES)) {
+      if (!def.visibility) continue;
+      const rows = await c.query(`select id from ${def.table} where ${def.visibility.parentColumn} = $1`, [leadId]);
+      for (const r of rows.rows) await logChange(c, tenantId, entity, r.id, oldOwner, newOwner);
+    }
+  }
+
   // ------------------------------------------------------------------ PUSH
   async push(tenantId: string, actor: Actor, req: { protocol: number; deviceId: string; mutations: Mutation[] }): Promise<PushResponse> {
-    if (req.protocol !== SYNC_PROTOCOL) throw new UpgradeRequired();
+    if (!protocolOk(req.protocol)) throw new UpgradeRequired(req.protocol);
     const afterCommit: Array<() => void> = [];
     const results = await this.db.tx(tenantId, async (c) => {
       const out: MutationResult[] = [];
@@ -97,7 +184,7 @@ export class SyncService {
     const existing = (await c.query(`select * from ${def.table} where id = $1 for update`, [m.rowId])).rows[0];
 
     if (existing) {
-      const oldOwner = existing[ownerCol] as string;
+      const oldOwner = await this.visibilityOwner(c, m.entity, existing);
       const isDelete = !!patch.deletedAt;
       const perm = permFor(res, isDelete ? 'delete' : 'update');
       if (!canOnRow(actor, perm, oldOwner)) return { id: m.id, status: 'rejected', reason: 'forbidden' };
@@ -117,16 +204,19 @@ export class SyncService {
         await c.query(
           `update ${def.table} set ${sets.join(', ')}, field_clocks = $1, updated_at = now() where id = $2`,
           [JSON.stringify(next._clocks), m.rowId, ...vals]);
-        const owner = (next[def.ownerField] as string) ?? oldOwner;
+        const owner = def.visibility
+          ? ((await this.visibilityOwner(c, m.entity, { ...existing, ...{ [def.visibility.parentColumn]: next[def.visibility.via] ?? existing[def.visibility.parentColumn] } })) ?? oldOwner)
+          : ((next[def.ownerField] as string) ?? oldOwner);
         await logChange(c, tenantId, m.entity, m.rowId, oldOwner, owner);
 
         if (m.entity === 'leads') {
+          const leadOwner = owner ?? actor.id; // leads.owner_id is NOT NULL; this only quiets the type
           // A12: one history row per stage change, with who moved it and when.
           if (changed.includes('stage')) {
-            await this.recordStageChange(c, tenantId, m.rowId, current.stage as string | null, next.stage as string, actor.id, owner);
+            await this.recordStageChange(c, tenantId, m.rowId, current.stage as string | null, next.stage as string, actor.id, leadOwner);
           }
-          // History follows the lead: the new owner pulls it, the old owner gets a scope-delete.
-          if (owner !== oldOwner) await this.reassignStageHistory(c, tenantId, m.rowId, owner);
+          // Everything that hangs off the lead follows it.
+          if (leadOwner !== oldOwner) await this.reassignChildren(c, tenantId, m.rowId, oldOwner, leadOwner);
         }
       }
       return { id: m.id, status: 'applied' };
@@ -134,12 +224,17 @@ export class SyncService {
 
     // ---- create
     if (m.op === 'delete') return { id: m.id, status: 'applied' };
-    const owner = (patch[def.ownerField] as string | undefined) ?? actor.id;
+    // `author` is who wrote it and is stored on the row; `owner` is who may see it (A8). For a
+    // lead or a task they are the same person; for a note or a message the lead decides.
+    const author = (patch[def.ownerField] as string | undefined) ?? actor.id;
+    const owner = def.visibility
+      ? ((await this.visibilityOwner(c, m.entity, { [def.visibility.parentColumn]: patch[def.visibility.via], [camelToSnake(def.ownerField)]: author })) ?? author)
+      : author;
     if (!canOnRow(actor, permFor(res, 'create'), owner)) return { id: m.id, status: 'rejected', reason: 'forbidden' };
 
     // server-controlled fields are never taken from the client
     const serverFields = m.entity === 'messages' ? { direction: 'out', status: 'queued' } : {};
-    const next = applyPatchLww({ id: m.rowId, _clocks: {} } as SyncRow, { ...patch, ...serverFields, [def.ownerField]: owner }, m.hlc);
+    const next = applyPatchLww({ id: m.rowId, _clocks: {} } as SyncRow, { ...patch, ...serverFields, [def.ownerField]: author }, m.hlc);
     const fields = Object.keys(next._clocks);
     const cols = ['id', 'tenant_id', ...fields.map(camelToSnake), 'field_clocks'];
     const vals = [m.rowId, tenantId, ...fields.map((f) => toCol(camelToSnake(f), next[f])), JSON.stringify(next._clocks)];
@@ -147,6 +242,9 @@ export class SyncService {
     await logChange(c, tenantId, m.entity, m.rowId, null, owner);
     if (m.entity === 'leads') {
       await this.recordStageChange(c, tenantId, m.rowId, null, (next.stage as string) ?? 'New', actor.id, owner);
+      // A note or a message can reach the server before the lead it belongs to (two devices, one
+      // outbox each). Re-log the orphans now that the lead — and therefore their visibility — exists.
+      await this.reassignChildren(c, tenantId, m.rowId, null, owner);
     }
     if (m.entity === 'messages') after.push(() => this.wa.enqueue(tenantId, m.rowId));
     return { id: m.id, status: 'applied' };
@@ -162,10 +260,6 @@ export class SyncService {
     });
   }
 
-  private async reassignStageHistory(c: PoolClient, tenantId: string, leadId: string, newOwner: string) {
-    const rows = await c.query(`select id from lead_stage_history where lead_id = $1 and owner_id <> $2`, [leadId, newOwner]);
-    for (const r of rows.rows) await serverUpdate(c, tenantId, 'leadStageHistory', r.id, { ownerId: newOwner });
-  }
 
 
   // ------------------------------------------------------------------ PULL
@@ -173,12 +267,18 @@ export class SyncService {
    * Returns changes after `cursor` that the actor may see. Visibility is evaluated against the
    * *current* owner (visible -> send row) and the *previous* owner (lost visibility -> send scope-delete).
    */
-  async pull(tenantId: string, actor: Actor, cursor: number, limit: number): Promise<PullResponse> {
+  async pull(tenantId: string, actor: Actor, cursor: number, limit: number, protocol = SYNC_PROTOCOL): Promise<PullResponse> {
+    // A19: a client too old to merge safely is stopped here too, not only on push. Letting it
+    // pull and then refusing its writes is the worst of both: it shows data it cannot save.
+    if (!protocolOk(protocol)) throw new UpgradeRequired(protocol);
     limit = Math.min(Math.max(limit || 500, 1), 1000);
     return this.db.tx(tenantId, async (c) => {
+      // A9: a remote wipe outranks everything else this device was about to receive.
+      const me = (await c.query(`select wipe_requested_at from users where id = $1`, [actor.id])).rows[0];
+      if (me?.wipe_requested_at) return { changes: [], nextCursor: cursor, hasMore: false, wipe: true, protocol: SYNC_PROTOCOL, serverTime: new Date().toISOString() };
       const log = (await c.query(
         `select seq, entity, row_id, owner_before from change_log where seq > $1 order by seq limit $2`, [cursor, limit])).rows;
-      if (!log.length) return { changes: [], nextCursor: cursor, hasMore: false };
+      if (!log.length) return { changes: [], nextCursor: cursor, hasMore: false, protocol: SYNC_PROTOCOL, serverTime: new Date().toISOString() };
 
       const latest = new Map<string, any>();            // current state is sent once per row
       const ownersSeen = new Map<string, Set<string>>(); // every owner this row had within the batch
@@ -201,9 +301,15 @@ export class SyncService {
         if (!def) continue;
         const readPerm = `${def.resource}:read` as Permission;
         if (!visibleOwnerIds(actor, readPerm)) continue;
-        const rows = (await c.query(`select * from ${def.table} where id = any($1)`, [ids])).rows;
+        // A8: a note or a message is read through its lead, so the owner comes from the join.
+        const rows = (await c.query(
+          def.visibility
+            ? `select t.*, p.owner_id as vis_owner from ${def.table} t
+                 left join ${def.visibility.parentTable} p on p.id = t.${def.visibility.parentColumn}
+                where t.id = any($1)`
+            : `select * from ${def.table} where id = any($1)`, [ids])).rows;
         for (const r of rows) {
-          const owner = r[camelToSnake(def.ownerField)] as string;
+          const owner = (def.visibility ? r.vis_owner : undefined) ?? (r[camelToSnake(def.ownerField)] as string);
           const seen = [...(ownersSeen.get(`${entity}:${r.id}`) ?? [])];
           if (canOnRow(actor, readPerm, owner)) {
             changes.push({ entity, row: rowToSync(entity, r), deleted: !!r.deleted_at, reason: r.deleted_at ? 'tombstone' : undefined });
@@ -212,19 +318,66 @@ export class SyncService {
           }
         }
       }
-      return { changes, nextCursor: log[log.length - 1].seq as number, hasMore: log.length === limit };
+      return {
+        changes, nextCursor: log[log.length - 1].seq as number, hasMore: log.length === limit,
+        protocol: SYNC_PROTOCOL, serverTime: new Date().toISOString(),
+      };
     });
   }
 
   /** REST list helper: rows visible to the actor (current owner scope). */
-  async listVisible(c: PoolClient, entity: string, actor: Actor, opts: { limit: number; offset: number }) {
+  /**
+   * A30 · The REST list: a keyset page, filtered and sorted, scoped the same way a pull is.
+   *
+   * Keyset rather than offset because the list screens page through tens of thousands of leads
+   * while rows are being edited: `offset 20000` both re-sorts the table and skips or repeats rows
+   * as the data moves under it. The cursor is the last row's sort value and id.
+   */
+  async listVisible(c: PoolClient, entity: string, actor: Actor, opts: ListOptions): Promise<Page<SyncRow> | null> {
     const def = SYNC_ENTITIES[entity];
     const scope = visibleOwnerIds(actor, `${def.resource}:read` as Permission);
     if (!scope) return null;
-    const ownerCol = camelToSnake(def.ownerField);
-    const where = scope === 'all' ? 'deleted_at is null' : `deleted_at is null and ${ownerCol} = any($3)`;
-    const params: unknown[] = [opts.limit, opts.offset, ...(scope === 'all' ? [] : [scope])];
-    const rows = (await c.query(`select * from ${def.table} where ${where} order by updated_at desc limit $1 offset $2`, params)).rows;
-    return rows.map((r) => rowToSync(entity, r));
+
+    // A8: scope a note or a message by the lead it hangs off, not by who wrote it.
+    const from = def.visibility
+      ? `${def.table} t left join ${def.visibility.parentTable} p on p.id = t.${def.visibility.parentColumn}`
+      : `${def.table} t`;
+    const ownerExpr = def.visibility ? `coalesce(p.owner_id, t.${camelToSnake(def.ownerField)})` : `t.${camelToSnake(def.ownerField)}`;
+
+    const where = ['t.deleted_at is null'];
+    const params: unknown[] = [];
+    const add = (sql: string, value: unknown) => { params.push(value); where.push(sql.replace('?', `$${params.length}`)); };
+
+    if (scope !== 'all') add(`${ownerExpr} = any(?)`, scope);
+    if (opts.ownerId) add(`${ownerExpr} = ?`, opts.ownerId);
+    if (opts.q) add(`(t.${SEARCHABLE[entity] ?? 'id::text'} ilike '%' || ? || '%')`, opts.q);
+    if (opts.updatedSince) add('t.updated_at > ?', opts.updatedSince);
+    for (const [col, value] of Object.entries(opts.filters ?? {})) {
+      if (!FILTERABLE[entity]?.includes(col) || value === undefined) continue;
+      add(`t.${camelToSnake(col)} = ?`, value);
+    }
+
+    const sortCol = (SORTABLE[entity] ?? SORTABLE.default).includes(opts.sort ?? '') ? camelToSnake(opts.sort!) : 'updated_at';
+    const dir = opts.dir === 'asc' ? 'asc' : 'desc';
+    const cmp = dir === 'asc' ? '>' : '<';
+    const after = decodeCursor(opts.cursor);
+    if (after) {
+      params.push(after.value, after.id);
+      where.push(`(t.${sortCol}, t.id) ${cmp} ($${params.length - 1}, $${params.length})`);
+    }
+
+    params.push(opts.limit + 1);
+    const rows = (await c.query(
+      `select t.* from ${from} where ${where.join(' and ')} order by t.${sortCol} ${dir}, t.id ${dir} limit $${params.length}`,
+      params)).rows;
+
+    const hasMore = rows.length > opts.limit;
+    const items = rows.slice(0, opts.limit);
+    const last = items[items.length - 1];
+    return {
+      items: items.map((r) => rowToSync(entity, r)),
+      nextCursor: hasMore && last ? encodeCursor(last[sortCol], last.id) : null,
+      hasMore,
+    };
   }
 }

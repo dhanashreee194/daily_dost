@@ -85,7 +85,18 @@ export interface SyncEntityDef {
   /** extra fields sent to clients but never accepted from them */
   readonly: string[];
   schema: z.ZodTypeAny;
+  /**
+   * A8 · Rows whose visibility is their parent lead's, not their own author's or sender's.
+   *
+   * A note written by a manager on an exec's lead belongs to that lead: the exec must see it,
+   * and must lose it when the lead is reassigned away. `ownerField` stays as authorship — who
+   * wrote it — and this says where the *permission* comes from.
+   */
+  visibility?: { parentTable: string; parentColumn: string; via: string };
 }
+
+/** The lead a note or message hangs off; the owner of that lead decides who may see it. */
+const VIA_LEAD = { parentTable: 'leads', parentColumn: 'lead_id', via: 'leadId' } as const;
 
 export const SYNC_ENTITIES: Record<string, SyncEntityDef> = {
   leads: {
@@ -101,13 +112,13 @@ export const SYNC_ENTITIES: Record<string, SyncEntityDef> = {
   notes: {
     table: 'notes', resource: 'note', ownerField: 'authorId',
     writable: Object.keys(notePatchSchema.shape),
-    readonly: [], schema: notePatchSchema,
+    readonly: [], schema: notePatchSchema, visibility: VIA_LEAD,
   },
   messages: {
     table: 'messages', resource: 'message', ownerField: 'ownerId',
     writable: Object.keys(messagePatchSchema.shape),
     readonly: ['direction', 'status', 'waMessageId', 'error', 'ownerId', 'createdAt'],
-    schema: messagePatchSchema,
+    schema: messagePatchSchema, visibility: VIA_LEAD,
   },
   leadStageHistory: {
     table: 'lead_stage_history', resource: 'lead', ownerField: 'ownerId',
