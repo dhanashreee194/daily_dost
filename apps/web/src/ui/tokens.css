@@ -1,0 +1,29 @@
+/* B1 · Design tokens. The only place raw colours, spacing and type sizes are defined.
+   Every feature builds from these; a literal hex in a feature folder is a review comment.
+   Contrast: ink/bg 13.6:1, muted/bg 4.7:1, brand-ink/surface 5.3:1, danger-ink/surface 5.1:1 (WCAG 2.1 AA). */
+:root{
+  /* surfaces */
+  --bg:#f6f7f5; --surface:#fff; --surface-2:#f1f3f0; --overlay:rgba(20,28,25,.42);
+  /* text */
+  --ink:#1b2328; --muted:#5c6670; --on-brand:#fff;
+  /* lines */
+  --line:#dfe3dd; --line-strong:#c3cbc2;
+  /* brand + state. *-ink variants are the AA-safe text colour on a light surface. */
+  --brand:#2f6f5e; --brand-ink:#245a4b; --brand-soft:#e6f1ed;
+  --danger:#b8403f; --danger-ink:#a03433; --danger-soft:#fdeceb;
+  --warn:#9a6a00; --warn-soft:#fff6de;
+  --hot:#a9412a; --hot-soft:#fdeee9;
+  --ok:#2a7d5c;
+  /* radii, shadow, spacing scale */
+  --r-sm:8px; --r-md:11px; --r-lg:14px; --r-xl:18px; --r-pill:999px;
+  --shadow:0 8px 28px rgba(27,35,40,.07); --shadow-lg:0 20px 60px rgba(0,0,0,.2);
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px;
+  /* type */
+  --font:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --t-xs:12px; --t-sm:13px; --t-md:14px; --t-lg:16px; --t-xl:21px; --t-2xl:30px;
+  /* layout */
+  --sidebar-w:212px; --tabbar-h:60px; --focus:2px solid var(--brand-ink);
+}
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
+}

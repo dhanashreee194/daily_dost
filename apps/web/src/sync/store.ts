@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useSyncExternalStore } from 'react';
 import type { Mutation, SyncRow } from '@simplecrm/shared';
 import { HttpTransport, SyncEngine, type StorageAdapter, type SyncStatus } from '@simplecrm/sync';
-import { API_BASE, getToken, type Session } from './api';
+import { API_BASE, getToken, type Session } from '../app/session';
 
 interface RowRec { entity: string; id: string; row: SyncRow }
 class CrmDb extends Dexie {

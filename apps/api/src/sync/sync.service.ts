@@ -1,13 +1,14 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import {
-  SYNC_ENTITIES, SYNC_PROTOCOL, applyPatchLww, camelToSnake, canOnRow, parseHlc, visibleOwnerIds,
+  SYNC_ENTITIES, SYNC_PROTOCOL, applyPatchLww, camelToSnake, canOnRow, isReadOnlyEntity, parseHlc, uuidv7, visibleOwnerIds,
   type Actor, type Mutation, type Resource, type MutationResult, type Permission, type PulledChange, type PullResponse,
   type PushResponse, type SyncRow,
 } from '@simplecrm/shared';
 import { DbService } from '../db/db.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
-import { logChange, rowToSync, serverClock, toCol } from './row-store';
+import { normalizePhone, regionOf } from '../common/phone';
+import { logChange, rowToSync, serverClock, serverInsert, serverUpdate, toCol } from './row-store';
 
 const MAX_CLOCK_SKEW_MS = 24 * 3600 * 1000;
 
@@ -53,6 +54,9 @@ export class SyncService {
   async applyMutation(c: PoolClient, tenantId: string, actor: Actor, m: Mutation, after: Array<() => void> = []): Promise<MutationResult> {
     const def = SYNC_ENTITIES[m.entity];
     if (!def) return { id: m.id, status: 'rejected', reason: 'unknown_entity' };
+    // A12: server-written entities (stage history) are pull-only. Checked before the idempotency
+    // insert so a retry gets the same answer instead of "duplicate".
+    if (isReadOnlyEntity(m.entity)) return { id: m.id, status: 'rejected', reason: 'forbidden' };
 
     // idempotency: a mutation id is applied at most once
     const ins = await c.query(`insert into applied_mutations(id, tenant_id) values($1,$2) on conflict do nothing`, [m.id, tenantId]);
@@ -66,6 +70,11 @@ export class SyncService {
     const parsed = def.schema.safeParse(allowed);
     if (!parsed.success) return { id: m.id, status: 'rejected', reason: 'invalid' };
     patch = parsed.data as Record<string, unknown>;
+
+    // A14: store one spelling of a phone number, whatever the client typed.
+    if (m.entity === 'leads' && 'phone' in patch) {
+      patch.phone = normalizePhone(patch.phone as string | null, await this.regionFor(c, tenantId)).value;
+    }
 
     const res = def.resource;
     const ownerCol = camelToSnake(def.ownerField);
@@ -92,7 +101,17 @@ export class SyncService {
         await c.query(
           `update ${def.table} set ${sets.join(', ')}, field_clocks = $1, updated_at = now() where id = $2`,
           [JSON.stringify(next._clocks), m.rowId, ...vals]);
-        await logChange(c, tenantId, m.entity, m.rowId, oldOwner, (next[def.ownerField] as string) ?? oldOwner);
+        const owner = (next[def.ownerField] as string) ?? oldOwner;
+        await logChange(c, tenantId, m.entity, m.rowId, oldOwner, owner);
+
+        if (m.entity === 'leads') {
+          // A12: one history row per stage change, with who moved it and when.
+          if (changed.includes('stage')) {
+            await this.recordStageChange(c, tenantId, m.rowId, current.stage as string | null, next.stage as string, actor.id, owner);
+          }
+          // History follows the lead: the new owner pulls it, the old owner gets a scope-delete.
+          if (owner !== oldOwner) await this.reassignStageHistory(c, tenantId, m.rowId, owner);
+        }
       }
       return { id: m.id, status: 'applied' };
     }
@@ -110,8 +129,37 @@ export class SyncService {
     const vals = [m.rowId, tenantId, ...fields.map((f) => toCol(camelToSnake(f), next[f])), JSON.stringify(next._clocks)];
     await c.query(`insert into ${def.table}(${cols.join(',')}) values(${vals.map((_, i) => `$${i + 1}`).join(',')})`, vals);
     await logChange(c, tenantId, m.entity, m.rowId, null, owner);
+    if (m.entity === 'leads') {
+      await this.recordStageChange(c, tenantId, m.rowId, null, (next.stage as string) ?? 'New', actor.id, owner);
+    }
     if (m.entity === 'messages') after.push(() => this.wa.enqueue(tenantId, m.rowId));
     return { id: m.id, status: 'applied' };
+  }
+
+  /** A12 · Append-only; rows are never updated except to follow a reassignment. */
+  private async recordStageChange(
+    c: PoolClient, tenantId: string, leadId: string,
+    fromStage: string | null, toStage: string, actorId: string, ownerId: string,
+  ) {
+    await serverInsert(c, tenantId, 'leadStageHistory', uuidv7(), {
+      leadId, fromStage, toStage, actorId, at: new Date().toISOString(), ownerId,
+    });
+  }
+
+  private async reassignStageHistory(c: PoolClient, tenantId: string, leadId: string, newOwner: string) {
+    const rows = await c.query(`select id from lead_stage_history where lead_id = $1 and owner_id <> $2`, [leadId, newOwner]);
+    for (const r of rows.rows) await serverUpdate(c, tenantId, 'leadStageHistory', r.id, { ownerId: newOwner });
+  }
+
+  /** Tenant settings change rarely; a short cache keeps a phone edit from costing an extra query. */
+  private regionCache = new Map<string, { region: ReturnType<typeof regionOf>; at: number }>();
+  private async regionFor(c: PoolClient, tenantId: string) {
+    const hit = this.regionCache.get(tenantId);
+    if (hit && Date.now() - hit.at < 60_000) return hit.region;
+    const row = (await c.query(`select settings from tenants where id = $1`, [tenantId])).rows[0];
+    const region = regionOf(row?.settings);
+    this.regionCache.set(tenantId, { region, at: Date.now() });
+    return region;
   }
 
   // ------------------------------------------------------------------ PULL

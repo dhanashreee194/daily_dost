@@ -50,6 +50,12 @@ export const notePatchSchema = z
   })
   .partial();
 
+/**
+ * A12 · Stage history is written by the server only. The empty schema is the point: there is no
+ * field a client may set, and SyncService rejects any mutation against a read-only entity.
+ */
+export const leadStageHistoryPatchSchema = z.object({}).partial();
+
 /** Outbound WhatsApp message created by a client; server fixes direction/status. */
 export const messagePatchSchema = z
   .object({
@@ -96,7 +102,16 @@ export const SYNC_ENTITIES: Record<string, SyncEntityDef> = {
     readonly: ['direction', 'status', 'waMessageId', 'error', 'ownerId', 'createdAt'],
     schema: messagePatchSchema,
   },
+  leadStageHistory: {
+    table: 'lead_stage_history', resource: 'lead', ownerField: 'ownerId',
+    writable: [],
+    readonly: ['leadId', 'fromStage', 'toStage', 'actorId', 'at', 'ownerId'],
+    schema: leadStageHistoryPatchSchema,
+  },
 };
+
+/** Entities the server writes and clients only read. A push against one of these is rejected. */
+export const isReadOnlyEntity = (entity: string) => SYNC_ENTITIES[entity]?.writable.length === 0;
 
 export type EntityName = keyof typeof SYNC_ENTITIES;
 export const camelToSnake = (s: string) => s.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());

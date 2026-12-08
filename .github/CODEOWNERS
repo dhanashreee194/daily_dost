@@ -1,0 +1,48 @@
+# B31 · One module, one required reviewer. Paths mirror docs/06-task-split-3-devs.md §10.1.
+#
+#   Dev 1  platform, sync, release        M0 M2 M3 M7 M12 M13 M15
+#   Dev 2  clients, leads, AI             M14 M1 M4b M4c M4d M8c M10
+#   Dev 3  domain server, comms, reports  M4a M5 M6 M8a M8b M8d M9 M11
+#
+# REPLACE the three placeholders below with the real GitHub handles before enabling
+# "Require review from Code Owners" on the default branch. Last matching rule wins.
+
+*                                   @DEV1-HANDLE
+
+# ---- shared contracts: a change here is a contract PR, both others review within one working day
+/packages/shared/                   @DEV1-HANDLE @DEV2-HANDLE @DEV3-HANDLE
+/packages/sync/                     @DEV1-HANDLE
+/docs/openapi.yaml                  @DEV1-HANDLE @DEV2-HANDLE @DEV3-HANDLE
+/apps/api/src/db/migrations/        @DEV1-HANDLE
+
+# ---- API
+/apps/api/src/auth/                 @DEV2-HANDLE
+/apps/api/src/sync/                 @DEV1-HANDLE
+/apps/api/src/records/              @DEV3-HANDLE
+/apps/api/src/users/                @DEV3-HANDLE
+/apps/api/src/leads/                @DEV3-HANDLE
+/apps/api/src/whatsapp/             @DEV3-HANDLE
+/apps/api/src/marketing/            @DEV2-HANDLE
+
+# ---- web
+/apps/web/src/app/                  @DEV2-HANDLE
+/apps/web/src/ui/                   @DEV2-HANDLE
+/apps/web/src/sync/                 @DEV1-HANDLE
+/apps/web/src/i18n/                 @DEV1-HANDLE
+/apps/web/src/features/             @DEV2-HANDLE
+/apps/web/src/features/home/        @DEV3-HANDLE
+/apps/web/src/features/tasks/       @DEV3-HANDLE
+/apps/web/src/features/templates/   @DEV3-HANDLE
+/apps/web/src/features/campaigns/   @DEV3-HANDLE
+/apps/web/src/features/reports/     @DEV3-HANDLE
+/apps/web/src/features/admin/       @DEV3-HANDLE
+
+# ---- mobile, desktop, CI, docs
+/apps/mobile/src/app/               @DEV2-HANDLE
+/apps/mobile/src/ui/                @DEV2-HANDLE
+/apps/mobile/src/features/          @DEV2-HANDLE
+/apps/mobile/src/sync/              @DEV1-HANDLE
+/apps/mobile/src/notifications/     @DEV1-HANDLE
+/apps/desktop/                      @DEV1-HANDLE
+/.github/                           @DEV1-HANDLE
+/scripts/                           @DEV1-HANDLE

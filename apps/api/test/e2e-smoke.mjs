@@ -82,6 +82,43 @@ ok((await j('/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=vt&hub.chall
 ok((await j('/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=bad&hub.challenge=123')).status === 403, 'bad verify token rejected');
 ok((await j('/webhooks/whatsapp', { method: 'POST', body: { entry: [] } })).status === 403, 'unsigned webhook rejected');
 
+console.log('# stage history (A12)');
+{
+  const hist = (p) => p.changes.filter((c) => c.entity === 'leadStageHistory' && !c.deleted);
+  const before = hist(await pull(users.exec1.accessToken));
+  ok(before.length >= 3, `exec1 pulls history for own leads (${before.length})`);
+  ok(before.every((c) => c.row.leadId && c.row.toStage && c.row.at), 'each history row carries lead, stage and timestamp');
+
+  const lead = (await pull(users.exec1.accessToken)).changes.find((c) => c.entity === 'leads' && !c.deleted).row;
+  await push(users.exec1.accessToken, [mut('leads', lead.id, { stage: 'Proposal' })]);
+  const after = hist(await pull(users.exec1.accessToken));
+  const moved = after.find((c) => c.row.leadId === lead.id && c.row.toStage === 'Proposal');
+  ok(!!moved, 'a stage change writes a history row');
+  ok(moved?.row.actorId === users.exec1.user.id, 'the history row names who moved it');
+  ok(moved?.row.fromStage === lead.stage, `fromStage is the previous stage (${moved?.row.fromStage})`);
+
+  const r = await push(users.exec1.accessToken, [mut('leadStageHistory', randomUUID(), { toStage: 'Won' })]);
+  ok(r.body.results[0].reason === 'forbidden', 'clients cannot write stage history');
+
+  const viewerHist = hist(await pull(users.viewer.accessToken));
+  ok(viewerHist.length > 0, 'a viewer with lead:read also pulls history');
+  const otherHist = hist(await pull(users.exec2.accessToken));
+  ok(otherHist.every((c) => c.row.leadId !== lead.id), "exec2 sees no history for exec1's leads");
+}
+
+console.log('# phone numbers in E.164 (A14)');
+{
+  const id = randomUUID();
+  await push(users.exec1.accessToken, [mut('leads', id, { name: 'Messy Number', phone: '098765 43210', stage: 'New', temp: 'Warm', valueMinor: 0, currency: 'INR', tags: [], ownerId: users.exec1.user.id })]);
+  const row = (await pull(users.exec1.accessToken)).changes.find((c) => c.entity === 'leads' && c.row.id === id)?.row;
+  ok(row?.phone === '+919876543210', `a locally typed number is stored E.164 (got ${row?.phone})`);
+
+  const id2 = randomUUID();
+  await push(users.exec1.accessToken, [mut('leads', id2, { name: 'Already Plus', phone: '+91 98765 43210', stage: 'New', temp: 'Warm', valueMinor: 0, currency: 'INR', tags: [], ownerId: users.exec1.user.id })]);
+  const row2 = (await pull(users.exec1.accessToken)).changes.find((c) => c.entity === 'leads' && c.row.id === id2)?.row;
+  ok(row2?.phone === row?.phone, 'the same number typed two ways lands on one value');
+}
+
 console.log('# REST + auth');
 const rest = await j('/v1/records/leads', { token: users.exec1.accessToken });
 ok(rest.status === 200 && rest.body.every((l) => l.ownerId === users.exec1.user.id), 'REST list is scoped to own leads');

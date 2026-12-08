@@ -1,3 +1,5 @@
+import { ServiceUnavailableException } from '@nestjs/common';
+
 export interface LlmResult { text: string; tokensIn: number; tokensOut: number; model: string }
 
 /** Swap implementations via AI_PROVIDER. The rest of the app only knows this interface. */
@@ -29,9 +31,21 @@ export class AnthropicProvider implements LlmProvider {
   }
 }
 
+/**
+ * AI_PROVIDER=none. The app boots and every other feature works; only AI calls fail, and they fail
+ * with a reason a user can read. CI runs this way, so no pipeline needs a real API key.
+ */
+export class DisabledProvider implements LlmProvider {
+  async complete(): Promise<LlmResult> {
+    throw new ServiceUnavailableException({ error: 'ai_disabled', message: 'AI is switched off for this deployment (AI_PROVIDER=none).' });
+  }
+}
+
 export function makeProvider(): LlmProvider {
-  switch (process.env.AI_PROVIDER ?? 'anthropic') {
+  const name = process.env.AI_PROVIDER ?? 'anthropic';
+  switch (name) {
     case 'anthropic': return new AnthropicProvider();
-    default: throw new Error('unsupported AI_PROVIDER');
+    case 'none': return new DisabledProvider();
+    default: throw new Error(`unsupported AI_PROVIDER "${name}" (expected: anthropic, none)`);
   }
 }

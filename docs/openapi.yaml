@@ -1,0 +1,377 @@
+openapi: 3.1.0
+info:
+  title: SimpleCRM API
+  version: 0.1.0
+  description: |
+    Offline-first CRM. Clients hold a full local copy of the rows they are allowed to see and
+    reconcile through `/v1/sync`; the REST routes under `/v1/records` exist for integrations and
+    for screens that are online-only.
+
+    **Contract rules (A3).** This file is the contract between the API and all three clients and is
+    owned by the platform developer: a change here is a contract PR reviewed by the other two within
+    one working day. `apps/api/src/docs/openapi.test.ts` fails if a route exists that this file does
+    not describe, so the spec cannot drift behind the code.
+servers:
+  - url: http://localhost:3000
+    description: local development
+tags:
+  - { name: health }
+  - { name: auth }
+  - { name: sync }
+  - { name: records }
+  - { name: admin }
+  - { name: whatsapp }
+  - { name: marketing }
+  - { name: docs }
+
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Stable machine-readable code, e.g. `forbidden`, `validation_failed`, `internal_error`.
+        issues:
+          type: array
+          description: Present when `error` is `validation_failed` — the zod issue list.
+          items: { type: object, additionalProperties: true }
+    SyncRow:
+      type: object
+      description: Every synced row carries these fields; entity-specific fields sit alongside them.
+      required: [id, updatedAt]
+      additionalProperties: true
+      properties:
+        id: { type: string, format: uuid }
+        updatedAt: { type: string, description: hybrid logical clock }
+        deletedAt: { type: [string, 'null'], format: date-time }
+    Mutation:
+      type: object
+      required: [id, entity, rowId, op, hlc]
+      properties:
+        id: { type: string, maxLength: 100, description: client-generated; makes push idempotent }
+        entity: { type: string, enum: [leads, tasks, notes, messages] }
+        rowId: { type: string, format: uuid }
+        op: { type: string, enum: [upsert, delete] }
+        patch: { type: object, additionalProperties: true }
+        hlc: { type: string, pattern: '^\d{13}-\d{4}-.+$' }
+    MutationResult:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [applied, rejected] }
+        reason: { type: string, enum: [forbidden, unknown_entity, clock_skew, conflict, invalid] }
+    Session:
+      type: object
+      required: [accessToken, refreshToken, expiresIn, offlineSessionDays, user]
+      properties:
+        accessToken: { type: string }
+        refreshToken: { type: string }
+        expiresIn: { type: integer, description: seconds }
+        offlineSessionDays: { type: integer }
+        user:
+          type: object
+          required: [id, name, email, role, tenantId]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            email: { type: string, format: email }
+            role: { type: string, enum: [owner, manager, sales_exec, marketing, viewer] }
+            tenantId: { type: string, format: uuid }
+  responses:
+    Unauthorized:
+      description: Missing, expired or invalid access token.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Forbidden:
+      description: Authenticated, but the role or row scope does not allow it.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    ValidationFailed:
+      description: Request body or query failed schema validation.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+security:
+  - bearer: []
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      security: []
+      summary: Liveness probe.
+      responses:
+        '200':
+          description: Service is up.
+          content: { application/json: { schema: { type: object, properties: { ok: { type: boolean }, time: { type: string, format: date-time } } } } }
+
+  /docs:
+    get:
+      tags: [docs]
+      security: []
+      summary: Human-readable view of this document.
+      responses: { '200': { description: HTML page, content: { text/html: { schema: { type: string } } } } }
+  /docs/openapi.json:
+    get:
+      tags: [docs]
+      security: []
+      summary: This document as JSON (what client generators consume).
+      responses: { '200': { description: OpenAPI document, content: { application/json: { schema: { type: object, additionalProperties: true } } } } }
+  /docs/openapi.yaml:
+    get:
+      tags: [docs]
+      security: []
+      summary: This document as YAML.
+      responses: { '200': { description: OpenAPI document, content: { application/yaml: { schema: { type: string } } } } }
+
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      security: []
+      summary: Exchange workspace + credentials for an access and refresh token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenant, email, password]
+              properties:
+                tenant: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+                deviceId: { type: string }
+      responses:
+        '201': { description: Signed in., content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/auth/refresh:
+    post:
+      tags: [auth]
+      security: []
+      summary: Rotate a refresh token.
+      description: Single use. Presenting a rotated token revokes the whole family (reuse detection).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties: { refreshToken: { type: string }, deviceId: { type: string } }
+      responses:
+        '201': { description: New token pair., content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoke this device's refresh-token family.
+      responses: { '201': { description: Signed out. }, '401': { $ref: '#/components/responses/Unauthorized' } }
+  /v1/auth/me:
+    get:
+      tags: [auth]
+      summary: The signed-in user and their role.
+      responses:
+        '200': { description: Current user., content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/sync/push:
+    post:
+      tags: [sync]
+      summary: Apply a batch of local mutations.
+      description: |
+        Each mutation is applied in its own savepoint, so one rejection does not roll back the batch.
+        Replaying the same mutation id is a no-op, which makes retries after a lost response safe.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [protocol, deviceId, mutations]
+              properties:
+                protocol: { type: integer }
+                deviceId: { type: string, maxLength: 100 }
+                mutations: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/Mutation' } }
+      responses:
+        '201':
+          description: Per-mutation outcome, in request order.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { results: { type: array, items: { $ref: '#/components/schemas/MutationResult' } } }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '426': { description: Client protocol too old; upgrade required., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /v1/sync/pull:
+    get:
+      tags: [sync]
+      summary: Changes visible to this actor since a cursor.
+      description: Includes tombstones, and scope-deletes for rows that left the actor's visibility.
+      parameters:
+        - { name: cursor, in: query, schema: { type: integer, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, default: 500, maximum: 1000 } }
+      responses:
+        '200':
+          description: Ordered change list plus the next cursor.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cursor: { type: integer }
+                  changes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        entity: { type: string }
+                        deleted: { type: boolean }
+                        row: { $ref: '#/components/schemas/SyncRow' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/records/{entity}:
+    parameters:
+      - { name: entity, in: path, required: true, schema: { type: string, enum: [leads, tasks, notes, messages] } }
+    get:
+      tags: [records]
+      summary: List rows of an entity, scoped to the actor.
+      responses:
+        '200': { description: Rows., content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/SyncRow' } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [records]
+      summary: Create a row.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+      responses:
+        '201': { description: Created row., content: { application/json: { schema: { $ref: '#/components/schemas/SyncRow' } } } }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/records/{entity}/{id}:
+    parameters:
+      - { name: entity, in: path, required: true, schema: { type: string, enum: [leads, tasks, notes, messages] } }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [records]
+      summary: Read one row.
+      responses:
+        '200': { description: Row., content: { application/json: { schema: { $ref: '#/components/schemas/SyncRow' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: No such row, or not visible to this actor., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    patch:
+      tags: [records]
+      summary: Update one row (per-field, last-writer-wins).
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+      responses:
+        '200': { description: Updated row., content: { application/json: { schema: { $ref: '#/components/schemas/SyncRow' } } } }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [records]
+      summary: Soft-delete one row (writes a tombstone other devices pull).
+      responses:
+        '200': { description: Deleted. }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/admin/users:
+    get:
+      tags: [admin]
+      summary: List workspace users. Requires `user:manage`.
+      responses:
+        '200': { description: Users., content: { application/json: { schema: { type: array, items: { type: object, additionalProperties: true } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [admin]
+      summary: Create a user. Requires `user:manage`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, role, password]
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                role: { type: string, enum: [owner, manager, sales_exec, marketing, viewer] }
+                password: { type: string, format: password }
+      responses:
+        '201': { description: Created., content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /webhooks/whatsapp:
+    get:
+      tags: [whatsapp]
+      security: []
+      summary: Meta webhook verification handshake.
+      parameters:
+        - { name: hub.mode, in: query, schema: { type: string } }
+        - { name: hub.verify_token, in: query, schema: { type: string } }
+        - { name: hub.challenge, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Echoes hub.challenge., content: { text/plain: { schema: { type: string } } } }
+        '403': { description: Verify token did not match. }
+    post:
+      tags: [whatsapp]
+      security: []
+      summary: Inbound messages and delivery statuses.
+      description: The `X-Hub-Signature-256` HMAC is checked against the raw body before anything is parsed.
+      parameters:
+        - { name: X-Hub-Signature-256, in: header, required: true, schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+      responses:
+        '200': { description: Acknowledged; processing continues asynchronously. }
+        '403': { description: Signature missing or wrong. }
+  /v1/whatsapp/connect:
+    post:
+      tags: [whatsapp]
+      summary: Store this tenant's WhatsApp credentials. Requires `settings:manage`.
+      description: The access token is envelope-encrypted before it is written.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phoneNumberId, accessToken]
+              properties:
+                phoneNumberId: { type: string, minLength: 5 }
+                wabaId: { type: string }
+                accessToken: { type: string, minLength: 20 }
+      responses:
+        '201': { description: Connected., content: { application/json: { schema: { type: object, properties: { connected: { type: boolean } } } } } }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/marketing/ai/copy:
+    post:
+      tags: [marketing]
+      summary: Draft campaign copy. Requires `campaign:create`.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+      responses:
+        '201': { description: Variants., content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { description: Tenant AI quota exhausted., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /v1/marketing/ai/segment:
+    post:
+      tags: [marketing]
+      summary: Turn a description into a segment in the segment DSL. Requires `ai:use`.
+      description: The model never emits SQL; it emits DSL that the server validates and evaluates.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+      responses:
+        '201': { description: Segment and matching count., content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { description: Tenant AI quota exhausted., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /v1/marketing/ai/reply-suggestions:
+    post:
+      tags: [marketing]
+      summary: Suggest replies for a conversation. Requires `message:send`.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+      responses:
+        '201': { description: Suggestions., content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { description: Tenant AI quota exhausted., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }

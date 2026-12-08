@@ -18,7 +18,13 @@
     "db:migrate": "npm run migrate -w @simplecrm/api",
     "db:seed": "npm run seed -w @simplecrm/api",
     "desktop:dev": "npm run tauri dev -w @simplecrm/desktop",
-    "desktop:build": "npm run tauri build -w @simplecrm/desktop"
+    "desktop:build": "npm run tauri build -w @simplecrm/desktop",
+    "lint:boundaries": "node scripts/check-boundaries.mjs",
+    "lint": "npm run lint:boundaries",
+    "mobile:install": "npm --prefix apps/mobile ci || npm --prefix apps/mobile install",
+    "mobile:typecheck": "npm --prefix apps/mobile run typecheck",
+    "test:e2e": "node apps/api/test/e2e-smoke.mjs",
+    "db:backfill:phones": "npm run backfill:phones -w @simplecrm/api"
   },
   "devDependencies": {
     "turbo": "^2.3.0",

@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { can, type Role } from '@simplecrm/shared';
-import { api } from './api';
+import { can } from '@simplecrm/shared';
+import { api } from '../../app/session';
+import { useSession } from '../../app/session-context';
 
 /** Online-only AI tools (the app shows a clear message when offline). */
-export function Marketing({ role }: { role: Role }) {
+export function Marketing() {
+  const role = useSession().user.role;
   const [goal, setGoal] = useState('Festive offer for warm leads');
   const [audience, setAudience] = useState('Warm leads in Pune');
   const [lang, setLang] = useState('English');

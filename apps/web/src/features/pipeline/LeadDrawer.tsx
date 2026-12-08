@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { DEFAULT_STAGES, TEMPERATURES, can, leadScore, type Role } from '@simplecrm/shared';
-import { engine, useRows } from './store';
-import { money, type Lead, type Message, type Note } from './types';
+import { engine, useRows } from '../../sync/store';
+import type { Lead, Message, Note } from '../../app/types';
+import { money } from '../../ui/format';
 
 const CSW_MS = 24 * 3600 * 1000;
 
@@ -25,7 +26,7 @@ export function LeadDrawer({ id, role, userId, onClose }: { id: string; role: Ro
       <div style={{ marginTop: 35 }}>
         <div className="avatar" style={{ width: 58, height: 58, fontSize: 22 }}>{lead.name[0]}</div>
         <h2 style={{ margin: '12px 0 3px' }}>{lead.name}</h2>
-        <div style={{ color: '#6b7280' }}>{lead.company}</div>
+        <div style={{ color: 'var(--muted)' }}>{lead.company}</div>
         <div className="actions" style={{ margin: '15px 0' }}>
           {lead.phone && <a className="btn primary" href={`tel:${lead.phone}`}>Call</a>}
           {digits && <a className="btn" href={`https://wa.me/${digits}`} target="_blank" rel="noreferrer">WhatsApp app</a>}

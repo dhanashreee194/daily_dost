@@ -1,0 +1,838 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Three-Dev Task Split</title>
+<meta name="claude:search" content="A delivery plan for the SimpleCRM (daily_dost) monorepo, split across three developers two ways: by module, where each of 22 modules has one end-to-end owner over 13 sprints, and by track, where each developer owns a layer over 12 sprints. Holds 92 estimated tasks with requirement references, dependencies and done-when criteria, plus ownership rules, a cut list and a risk table. Filterable and checkable, like a sprint-planning board or a work-breakdown structure.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<style>
+/* Layout: one reading column, a tile strip, then a switchable ledger (modules or tracks) and a sprint grid. */
+:root{
+  --bg:#eceff3;
+  --surface:#ffffff;
+  --surface-2:#f5f7f9;
+  --ink:#1a222c;
+  --muted:#5b6977;
+  --line:#d4dbe3;
+  --accent:#1f4e79;
+  --a:#1a6a85;
+  --b:#a5562a;
+  --c:#4d6b2e;
+  --risk:#99302f;
+  --shadow:0 1px 2px rgba(26,34,44,.06), 0 8px 24px rgba(26,34,44,.05);
+  --display:'Archivo', 'Helvetica Neue', Arial, sans-serif;
+  --body:'IBM Plex Sans', system-ui, -apple-system, Segoe UI, sans-serif;
+  --mono:'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#121820;--surface:#1b232d;--surface-2:#222c37;--ink:#e7edf3;--muted:#9aa9b8;--line:#2e3a47;
+    --accent:#83b4e2;--a:#6fb8ce;--b:#e2996d;--c:#a8c57c;--risk:#e58a88;
+    --shadow:0 1px 2px rgba(0,0,0,.4), 0 10px 28px rgba(0,0,0,.28);
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#121820;--surface:#1b232d;--surface-2:#222c37;--ink:#e7edf3;--muted:#9aa9b8;--line:#2e3a47;
+  --accent:#83b4e2;--a:#6fb8ce;--b:#e2996d;--c:#a8c57c;--risk:#e58a88;
+  --shadow:0 1px 2px rgba(0,0,0,.4), 0 10px 28px rgba(0,0,0,.28);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font-family:var(--body);font-size:16px;line-height:1.55;
+  padding:0 16px 64px;
+}
+.wrap{max-width:1120px;margin:0 auto}
+a{color:var(--accent)}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0}
+h1{font-size:clamp(28px,5vw,44px);font-weight:700;letter-spacing:-.02em;line-height:1.08}
+h2{font-size:clamp(20px,2.6vw,26px);font-weight:600;letter-spacing:-.01em}
+h3{font-size:16px;font-weight:600;letter-spacing:.01em}
+p{margin:0}
+code{font-family:var(--mono);font-size:.88em;background:var(--surface-2);padding:1px 5px;border-radius:4px;border:1px solid var(--line)}
+
+header.top{padding:48px 0 28px;border-bottom:1px solid var(--line)}
+.eyebrow{font-family:var(--mono);font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.lede{margin-top:14px;max-width:64ch;color:var(--muted);font-size:17px}
+.lede strong{color:var(--ink);font-weight:600}
+.facts{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:18px;font-size:13.5px;color:var(--muted);font-family:var(--mono)}
+
+section{margin-top:44px}
+.shead{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.shead .num{font-family:var(--mono);font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.1em}
+.shead p{color:var(--muted);font-size:14.5px;max-width:62ch}
+
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:26px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px 16px 14px;box-shadow:var(--shadow);position:relative;overflow:hidden}
+.tile .stripe{position:absolute;inset:0 auto 0 0;width:3px}
+.tile .k{font-family:var(--mono);font-size:11.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.tile .v{font-family:var(--display);font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em;margin-top:4px}
+.tile .v small{font-size:14px;font-weight:600;color:var(--muted);margin-left:4px}
+.tile .sub{font-size:13px;color:var(--muted);margin-top:2px}
+.bar{height:4px;border-radius:3px;background:var(--surface-2);margin-top:11px;overflow:hidden;border:1px solid var(--line)}
+.bar i{display:block;height:100%;width:0%;transition:width .2s ease}
+
+.cols2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px;box-shadow:var(--shadow)}
+.card h3{margin-bottom:10px}
+.card h3 .tag{font-family:var(--mono);font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--muted);margin-left:8px;text-transform:uppercase}
+ul.tight{margin:0;padding-left:18px}
+ul.tight li{margin:5px 0;font-size:14.5px}
+ul.tight li b{font-weight:600}
+.dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:14.5px;margin:0}
+.dl dt{font-family:var(--mono);font-size:12.5px;font-weight:600;color:var(--muted);padding-top:2px}
+.dl dd{margin:0}
+
+ol.fix{counter-reset:f;list-style:none;margin:0;padding:0;display:grid;gap:10px}
+ol.fix li{counter-increment:f;background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--risk);border-radius:8px;padding:13px 16px 13px 46px;position:relative;font-size:14.5px;box-shadow:var(--shadow)}
+ol.fix li::before{content:counter(f);position:absolute;left:14px;top:12px;font-family:var(--mono);font-size:13px;font-weight:600;color:var(--risk)}
+ol.fix li b{font-weight:600}
+ol.fix li .fixref{display:inline-block;margin-top:5px;font-family:var(--mono);font-size:12px;color:var(--muted)}
+ol.fix.cost li{border-left-color:var(--accent)}
+ol.fix.cost li::before{color:var(--accent)}
+
+.cols2.wide{grid-template-columns:repeat(auto-fit,minmax(430px,1fr))}
+.decision{margin-top:20px;background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:9px;padding:15px 18px;box-shadow:var(--shadow);max-width:72ch}
+.decision .k{font-family:var(--mono);font-size:11.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+.decision p{font-size:14.5px;color:var(--muted);margin-top:6px}
+.decision p strong{color:var(--ink);font-weight:600}
+pre.code{font-family:var(--mono);font-size:12.5px;line-height:1.55;background:var(--surface-2);border:1px solid var(--line);border-radius:9px;padding:14px 16px;overflow-x:auto;margin:0;color:var(--ink)}
+pre.code b{font-weight:600;color:var(--accent)}
+pre.code i{font-style:normal;color:var(--muted)}
+.notebox{font-size:14.5px;color:var(--muted);margin-top:12px;max-width:66ch}
+.modeswitch{display:inline-flex;gap:3px;background:var(--surface-2);border:1px solid var(--line);border-radius:999px;padding:3px}
+.modeswitch button{font:inherit;font-size:13.5px;font-weight:500;padding:6px 15px;border-radius:999px;border:0;background:transparent;color:var(--muted);cursor:pointer}
+.modeswitch button[aria-pressed="true"]{background:var(--ink);color:var(--surface)}
+
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px;box-shadow:var(--shadow);position:sticky;top:0;z-index:5}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+button.chip{font:inherit;font-size:13px;font-weight:500;padding:5px 11px;border-radius:999px;border:1px solid var(--line);background:var(--surface-2);color:var(--muted);cursor:pointer}
+button.chip[aria-pressed="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+button.chip:focus-visible,input:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input[type=search]{font:inherit;font-size:14px;padding:6px 10px;border-radius:7px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);min-width:160px;flex:1 1 160px}
+.toggle{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);cursor:pointer;white-space:nowrap}
+.count{font-family:var(--mono);font-size:12.5px;color:var(--muted);margin-left:auto;white-space:nowrap}
+
+.group{margin-top:22px}
+.ghead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:0 2px 8px}
+.dot{width:9px;height:9px;border-radius:3px;flex:none}
+.ghead h3{font-size:17px}
+.ghead .meta{font-family:var(--mono);font-size:12.5px;color:var(--muted)}
+.ghead .owner{font-family:var(--mono);font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:var(--surface-2)}
+.rows{display:grid;gap:6px}
+.task{display:grid;grid-template-columns:22px 52px 1fr auto;gap:4px 12px;align-items:start;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:12px 14px;box-shadow:var(--shadow)}
+.task.on{background:var(--surface-2);opacity:.62}
+.task.on .ttl{text-decoration:line-through}
+.task input[type=checkbox]{width:16px;height:16px;margin:3px 0 0;accent-color:var(--accent);cursor:pointer}
+.tid{font-family:var(--mono);font-size:12.5px;font-weight:600;color:var(--muted);padding-top:2px}
+.ttl{font-weight:500;font-size:15px}
+.days{font-family:var(--mono);font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--muted);text-align:right;padding-top:2px;white-space:nowrap}
+.sub2{grid-column:3/5;font-size:13.5px;color:var(--muted);margin-top:3px}
+.sub2 b{color:var(--ink);font-weight:500}
+.refs{grid-column:3/5;display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.ref{font-family:var(--mono);font-size:11px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:var(--surface-2);color:var(--muted)}
+.ref.s{border-color:color-mix(in srgb, var(--accent) 35%, var(--line));color:var(--accent)}
+.empty{padding:22px;text-align:center;color:var(--muted);font-size:14px;border:1px dashed var(--line);border-radius:9px}
+
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:var(--shadow)}
+table{border-collapse:collapse;width:100%;font-size:14px;min-width:760px}
+th,td{text-align:left;padding:10px 13px;border-bottom:1px solid var(--line);vertical-align:top}
+thead th{font-family:var(--mono);font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);background:var(--surface-2);position:sticky;top:0}
+tbody tr:last-child td{border-bottom:0}
+td.sp{font-family:var(--mono);font-weight:600;color:var(--muted);white-space:nowrap}
+td.ids{font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+td.mid{font-family:var(--mono);font-weight:600;white-space:nowrap}
+.d1{color:var(--a)}.d2{color:var(--b)}.d3{color:var(--c)}
+tr.gate{background:color-mix(in srgb, var(--accent) 8%, var(--surface))}
+tr.gate td.sp{color:var(--accent)}
+.phase{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.risktable td:first-child{font-weight:500;color:var(--ink)}
+footer{margin-top:52px;padding-top:18px;border-top:1px solid var(--line);font-size:13.5px;color:var(--muted)}
+
+@media (max-width:640px){
+  .task{grid-template-columns:20px 1fr auto}
+  .tid{grid-column:2;grid-row:1}
+  .ttl{grid-column:2;grid-row:2}
+  .days{grid-column:3;grid-row:1}
+  .sub2,.refs{grid-column:2/4}
+  .controls{position:static}
+  .count{margin-left:0;width:100%}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div class="eyebrow">dhanashreee194/daily_dost · SimpleCRM</div>
+  <h1>Three-Dev Task Split</h1>
+  <p class="lede">The repo's own plan (<code>docs/05-development-plan.md</code>) is sized for six people. This re-cuts the same
+  scope for <strong>three developers</strong>. The team runs the <strong>module cut</strong>: 22 modules, each with one
+  end-to-end owner across API, web, desktop and mobile. The track cut — one layer of the stack each — is kept in the
+  ledger as a reference view. Estimates are ideal-dev-days, ±30 %.</p>
+  <div class="decision">
+    <div class="k">Decided · 8 Dec 2026</div>
+    <p><strong>Module cut.</strong> 260 ideal-dev-days · 13 sprints ≈ 26 weeks · MVP gate at S8 · launch gate at S13.
+    First merged PR of S1 is <strong>B31</strong>, the feature-folder split and CODEOWNERS — section 05 below.
+    Fallback to the track cut only if two consecutive sprints lose a critical-path handoff.</p>
+  </div>
+  <div class="facts">
+    <span>1 commit · ~3,100 LOC</span>
+    <span>5 roles · 4 synced entities</span>
+    <span>22 modules · 92 tasks</span>
+    <span>Split written 8 Dec 2026</span>
+  </div>
+</header>
+
+<div class="tiles" id="tiles"></div>
+
+<section>
+  <div class="shead"><span class="num">01</span><h2>Where the repo stands</h2>
+    <p>A working skeleton, not a half-built product. Every claim below was read out of the code, not the README.</p></div>
+  <div class="cols2">
+    <div class="card">
+      <h3>Works today</h3>
+      <dl class="dl">
+        <dt>shared</dt><dd>RBAC matrix (5 roles), zod patch schemas for leads/tasks/notes/messages, HLC, per-field LWW merge, segment DSL + evaluator, offline lead score, uuidv7</dd>
+        <dt>sync</dt><dd>Local-first mutate, outbox, batched push (100), cursor pull (500), pending-edits-on-top merge, wipe signal, memory adapter</dd>
+        <dt>api</dt><dd>Login / refresh rotation with reuse detection / logout, auth guard + <code>@Can</code>, savepoint-isolated idempotent push, scope-aware pull with scope-delete on reassign, generic REST over the 4 entities, WhatsApp webhook + outbound send with CSW and opt-in checks, AI copy / segment / reply suggestions behind opt-in, quota and PII redaction, Postgres RLS, seed</dd>
+        <dt>web</dt><dd>Dexie adapter, login, Today, lead list, pipeline (stage dropdown), tasks, lead drawer with WA thread and notes, Marketing panel</dd>
+        <dt>mobile</dt><dd>SecureStore session, SQLite adapter, lead list, add lead</dd>
+        <dt>desktop</dt><dd>Tauri config and <code>main.rs</code>. A shell; nothing wired</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <h3>Not started <span class="tag">tables with no code behind them</span></h3>
+      <p style="font-size:14.5px;color:var(--muted);margin-bottom:10px"><code>whatsapp_templates</code>, <code>campaigns</code>,
+      <code>audit_log</code> (written only on <code>user.create</code>).</p>
+      <h3>Not started at all</h3>
+      <ul class="tight">
+        <li>Reports of any kind; admin beyond user list + create</li>
+        <li>Import/export, duplicate detection, stage history, pagination</li>
+        <li>Kanban drag-and-drop, list filters, saved views</li>
+        <li>Notifications: local reminders and push</li>
+        <li>Campaigns, template manager, media messages</li>
+        <li>i18n, OpenAPI docs, observability, voice</li>
+        <li>Desktop packaging; mobile tasks, lead detail, WhatsApp</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="shead"><span class="num">02</span><h2>Seven things to settle before the first ticket</h2>
+    <p>Each of these makes other work wrong if it lands later, so each has an early ticket in both cuts.</p></div>
+  <ol class="fix">
+    <li><b>CI does not protect any of the behaviour the README promises.</b> <code>.github/workflows/ci.yml</code> runs
+      typecheck, test and build. The 30-check black-box suite is <code>apps/api/test/e2e-smoke.mjs</code>, needs a live
+      Postgres, and runs automatically on nobody's machine.<span class="fixref">→ A1, first ticket of S1</span></li>
+    <li><b>Pipeline stages are a hard-coded zod enum.</b> <code>DEFAULT_STAGES</code> in
+      <code>packages/shared/src/entities.ts</code>, while FR-LEAD-02 requires per-tenant stages. Making them configurable
+      is a breaking contract change across all three clients.<span class="fixref">→ A16, before kanban and reports group by stage</span></li>
+    <li><b>Notes and messages are scoped by author, not by the parent lead's visibility.</b> A reassigned lead's history
+      follows the old author, so an exec keeps reading notes on a lead they no longer own. That is an RBAC hole, not a
+      nicety.<span class="fixref">→ A8, S3</span></li>
+    <li><b>The WhatsApp job queue is in-process.</b> <code>apps/api/src/whatsapp/job-queue.ts</code> — an API restart
+      loses every queued outbound message.<span class="fixref">→ A24</span></li>
+    <li><b><code>change_log</code> and <code>applied_mutations</code> grow forever</b>, and pull reads
+      <code>change_log</code> on every sync.<span class="fixref">→ A22</span></li>
+    <li><b><code>apps/mobile</code> sits outside the npm workspace on purpose</b>, so it is never typechecked or built in
+      CI and <code>@simplecrm/shared</code> resolution rests on <code>metro.config.js</code>.<span class="fixref">→ C12, S1</span></li>
+    <li><b>Phone numbers are not E.164.</b> WhatsApp lead matching uses the last 10 digits, which collides across
+      countries.<span class="fixref">→ A14</span></li>
+  </ol>
+</section>
+
+<section>
+  <div class="shead"><span class="num">03</span><h2>Module map</h2>
+    <p>22 modules, each with exactly one owner. No module is larger than 20 days, so no feature waits on one person for
+    more than about three sprints. Cross-owner dependencies are named because they are the thing that stalls a small team.</p></div>
+  <div class="tablewrap">
+    <table id="modtable">
+      <thead><tr><th>Module</th><th>Owner</th><th>Days</th><th>Window</th><th>Depends on</th><th>Done when</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <div class="shead"><span class="num">04</span><h2>What module ownership costs</h2>
+    <p>Both cuts deliver the same scope. These five are the differences the team accepted in choosing module ownership — items 2 and 3 need acting on, not just knowing.</p></div>
+  <ol class="fix cost">
+    <li><b>The MVP gate moves from S7 to S8, and the plan from 12 sprints to 13.</b> MVP-critical modules come to 146
+      days, and whole modules cannot be sliced as finely across three owners as layers can. Levelling the load costs about
+      one sprint.</li>
+    <li><b>All three developers edit <code>apps/web</code>, <code>apps/api</code> and <code>apps/mobile</code>.</b> The
+      track cut's file ownership disappears, so the first sprint has a new precondition: <code>apps/web/src/App.tsx</code>
+      (236 lines holding Today, the lead list, the pipeline, tasks and both modals) and
+      <code>apps/mobile/App.tsx</code> (101 lines holding everything) become per-module feature folders, with CODEOWNERS
+      mapping folder to module owner.<span class="fixref">→ B31, S1 — this task exists only in the module cut</span></li>
+    <li><b>Cross-owner dependencies rise from a handful to twelve.</b> Five sit on the critical path: A16 stages
+      (Dev 3, S2) gates Dev 2's kanban in S6; A30 pagination (Dev 1, S3) gates Dev 2's lead list in S4; A8 scoping
+      (Dev 1, S3) gates Dev 3's inbox API in S4; A24 durable queue (Dev 1, S4) gates Dev 3's throttling in S7 and Dev 2's
+      AI batch in S10; A9 user lifecycle (Dev 2, S3) gates Dev 3's admin screens in S8.</li>
+    <li><b>One module, one reviewer.</b> CODEOWNERS makes the module owner a required reviewer on their folders. The
+      shared-contract rule does not change: <code>packages/shared</code> and the OpenAPI document stay with Dev 1, and
+      changes to either are contract PRs reviewed by the other two within one working day.</li>
+    <li><b>What you gain.</b> Each developer demos a working feature rather than a layer, nobody waits on someone else's
+      half of their own feature, and every module's done-when is testable by its owner alone.</li>
+  </ol>
+</section>
+
+<section>
+  <div class="shead"><span class="num">05</span><h2>B31 — the first ticket</h2>
+    <p>Module ownership rests on three people being able to edit three modules without meeting in one file. Today they
+    cannot: <code>apps/web/src/App.tsx</code> is 236 lines holding Today, the lead list, the pipeline, the task list and
+    both modals, and <code>apps/mobile/App.tsx</code> is 101 lines holding login, the lead list and add-lead. B31 is a
+    pure move — no behaviour change — merged before A1 or B1. <b>2 d · Dev 2 · S1.</b></p></div>
+  <div class="cols2 wide">
+    <div class="card">
+      <h3>Target layout <span class="tag">web · mobile</span></h3>
+      <p class="notebox" style="margin-top:0;margin-bottom:10px"><code>apps/api</code> already has per-feature Nest
+      modules, so only the two client trees move.</p>
+<pre class="code">apps/web/src/
+  <b>app/</b>               shell, router       <i>M14 · Dev 2</i>
+  <b>features/</b>
+    auth/            login, app lock     <i>M1  · Dev 2</i>
+    leads/           list, capture       <i>M4b · Dev 2</i>
+    pipeline/        kanban, Lead 360    <i>M4c · Dev 2</i>
+    home/            Today, counts       <i>M5  · Dev 3</i>
+    tasks/           tasks, reminders    <i>M5  · Dev 3</i>
+    inbox/           WA threads          <i>M8c · Dev 2</i>
+    templates/       templates, media    <i>M8b · Dev 3</i>
+    marketing/       AI copy, segments   <i>M10 · Dev 2</i>
+    campaigns/       builder, approval   <i>M11 · Dev 3</i>
+    reports/         report screens      <i>M9  · Dev 3</i>
+    admin/           users, stages       <i>M6  · Dev 3</i>
+  <b>sync/</b>              Dexie, status UX    <i>M3  · Dev 1</i>
+  <b>i18n/</b>              bundles, keys       <i>M15 · Dev 1</i>
+  <b>ui/</b>                tokens, primitives  <i>M14 · Dev 2</i>
+
+apps/mobile/src/
+  <b>app/</b>               navigation          <i>M14 · Dev 2</i>
+  <b>features/</b>{auth,leads,tasks,inbox}/     <i>as web</i>
+  <b>sync/</b>              SQLite, bg sync     <i>M3  · Dev 1</i>
+  <b>notifications/</b>     local + push        <i>M12 · Dev 1</i></pre>
+    </div>
+    <div class="card">
+      <h3>CODEOWNERS <span class="tag">draft · last match wins</span></h3>
+      <p class="notebox" style="margin-top:0;margin-bottom:10px">Swap the placeholders for the three GitHub handles. The
+      order matters: the broad rules come first, the per-module overrides last.</p>
+<pre class="code"><i># module owner = required reviewer on their folders</i>
+*                              DEV1
+
+<i># shared contracts — both others review within 1 day</i>
+/packages/shared/              DEV1 DEV2 DEV3
+/packages/sync/                DEV1
+/docs/openapi.yaml             DEV1 DEV2 DEV3
+/apps/api/src/db/migrations/   DEV1
+
+<i># API</i>
+/apps/api/src/auth/            DEV2
+/apps/api/src/sync/            DEV1
+/apps/api/src/leads/           DEV3
+/apps/api/src/tasks/           DEV3
+/apps/api/src/admin/           DEV3
+/apps/api/src/reports/         DEV3
+/apps/api/src/whatsapp/        DEV3
+/apps/api/src/campaigns/       DEV3
+/apps/api/src/marketing/       DEV2
+
+<i># web</i>
+/apps/web/src/app/             DEV2
+/apps/web/src/ui/              DEV2
+/apps/web/src/sync/            DEV1
+/apps/web/src/i18n/            DEV1
+/apps/web/src/features/        DEV2
+/apps/web/src/features/home/       DEV3
+/apps/web/src/features/tasks/      DEV3
+/apps/web/src/features/templates/  DEV3
+/apps/web/src/features/campaigns/  DEV3
+/apps/web/src/features/reports/    DEV3
+/apps/web/src/features/admin/      DEV3
+
+<i># mobile · desktop · CI</i>
+/apps/mobile/src/features/     DEV2
+/apps/mobile/src/sync/         DEV1
+/apps/mobile/src/notifications/ DEV1
+/apps/desktop/                 DEV1
+/.github/                      DEV1</pre>
+    </div>
+  </div>
+  <ol class="fix cost" style="margin-top:12px">
+    <li><b>A feature folder never imports from another feature folder.</b> It may import from <code>app/</code>,
+      <code>ui/</code>, <code>sync/</code>, <code>i18n/</code> and <code>@simplecrm/shared</code>. Cross-feature needs go
+      through a shared primitive or the sync layer, which is a contract PR. Ship an ESLint
+      <code>no-restricted-imports</code> rule inside B31's own PR so the first violation fails CI, not review.</li>
+    <li><b><code>ui/</code> is Dev 2's but behaves like a contract.</b> Changing an existing primitive needs one other
+      reviewer; adding a new one does not.</li>
+    <li><b>Route registration is the one shared file.</b> <code>app/routes.tsx</code> holds one lazy import per feature,
+      so adding a route is a one-line diff that Dev 2 reviews.</li>
+    <li><b>Done when</b> three developers each open a PR touching three different <code>features/*</code> folders, CI
+      passes on all three, each PR has exactly one required reviewer, and no two diffs overlap a line.</li>
+  </ol>
+</section>
+
+<section>
+  <div class="shead"><span class="num">06</span><h2>Task list</h2>
+    <p id="listnote"></p></div>
+  <div style="margin-bottom:12px"><span class="modeswitch" id="mode" role="group" aria-label="Group tasks by">
+    <button data-mode="module" aria-pressed="true">By module · chosen</button>
+    <button data-mode="track" aria-pressed="false">By track · reference</button>
+  </span></div>
+  <div class="controls">
+    <div class="chips" id="ownerchips" role="group" aria-label="Filter by owner"></div>
+    <div class="chips" id="phasechips" role="group" aria-label="Filter by phase"></div>
+    <input type="search" id="q" placeholder="Search tasks, FR-ids, files…" aria-label="Search tasks">
+    <label class="toggle"><input type="checkbox" id="hidedone"> Hide done</label>
+    <span class="count" id="count"></span>
+  </div>
+  <div id="list"></div>
+</section>
+
+<section>
+  <div class="shead"><span class="num">07</span><h2>Sprint plan</h2>
+    <p id="sprintnote"></p></div>
+  <div class="tablewrap">
+    <table id="sprints">
+      <thead><tr id="sprinthead"></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <div class="shead"><span class="num">08</span><h2>Joint work</h2>
+    <p>Five things nobody owns alone, in either cut. They are tickets, not goodwill.</p></div>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Id</th><th>Task</th><th>Who</th><th>When</th></tr></thead>
+      <tbody>
+        <tr><td class="ids">J1</td><td>3-device convergence property test across the memory, Dexie and SQLite adapters</td><td>Sync owner leads, the other two supply adapters</td><td class="sp">S4</td></tr>
+        <tr><td class="ids">J2</td><td>Airplane-mode acceptance drill: one hour of edits on desktop and mobile, reconnect, prove zero loss and correct field merge</td><td>All three</td><td class="sp">MVP gate, then the launch sprint</td></tr>
+        <tr><td class="ids">J3</td><td>Security review: ASVS L2 walkthrough, pen-test prep, prompt-injection review</td><td>All three</td><td class="sp">Launch sprint</td></tr>
+        <tr><td class="ids">J4</td><td>Release drill: tag, build, sign, deploy, restore from backup, roll back</td><td>Platform owner leads</td><td class="sp">Launch sprint</td></tr>
+        <tr><td class="ids">J5</td><td>Contract review of <code>packages/shared</code> and the OpenAPI document, 30 minutes</td><td>All three</td><td class="sp">Weekly</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <div class="shead"><span class="num">09</span><h2>What a 3-person team should cut</h2>
+    <p>Out of the plan, revisited after launch. Every item is marked S or C in the SRS priority column, so cutting them
+    leaves the MVP exit criteria in SRS §9 intact.</p></div>
+  <div class="cols2">
+    <div class="card"><h3>Deferred features</h3><ul class="tight">
+      <li>FR-VOI-01 voice assistant</li>
+      <li>FR-LEAD-09 contacts &amp; companies as separate entities</li>
+      <li>FR-LEAD-10 custom fields</li>
+      <li>FR-LEAD-12 products &amp; quotations</li>
+      <li>FR-ADM-04 billing and usage metering — needed before paid customers, not before pilots</li>
+      <li>FR-AUTH-05 SSO and TOTP 2FA</li>
+    </ul></div>
+    <div class="card"><h3>Deferred in part</h3><ul class="tight">
+      <li>FR-SYNC-04 conflict <b>inbox UI</b> — A21 keeps the data, the screen waits</li>
+      <li>FR-AI-06 A/B variants and send-time suggestion; FR-AI-07 auto-tagging and voice transcription</li>
+      <li>FR-TASK-05 recurring tasks, calendar views, Google/Outlook sync</li>
+      <li>FR-WA-10 auto-replies and chatbot flows</li>
+      <li>Custom roles — field masking ships as A11, custom roles do not</li>
+      <li>Data residency / region selection (NFR-PRIV-01, partial)</li>
+    </ul></div>
+  </div>
+</section>
+
+<section>
+  <div class="shead"><span class="num">10</span><h2>Risks of splitting three ways</h2>
+    <p>Not the SRS risk register — these are the ones that come from having three people instead of six.</p></div>
+  <div class="tablewrap">
+    <table class="risktable">
+      <thead><tr><th>Risk</th><th>Why it bites a 3-person team</th><th>Mitigation</th></tr></thead>
+      <tbody>
+        <tr><td>One developer is the single point of knowledge for sync</td><td>M3 is the hardest subsystem and has one owner in both cuts</td><td>J1 is written jointly; the other two each own one storage adapter; the owner records a 30-minute walkthrough of <code>sync.service.ts</code> in S3</td></tr>
+        <tr><td>Contract changes stall two people at once</td><td><code>packages/shared</code> touches everything</td><td>Contract PRs reviewed within one working day; J5 weekly; never merge client code against an unmerged contract</td></tr>
+        <tr><td>Code-signing and Meta verification lead times</td><td>Either can block a whole sprint and neither is engineering work</td><td>Certs ordered S1, Meta verification started S1 — both before any code needs them</td></tr>
+        <tr><td>Whoever owns WhatsApp owns 36 days of one feature</td><td>The largest feature in the plan, and campaigns sit behind it</td><td>Split into M8a–M8d with two owners; the server half runs ahead of the UI half so nobody waits</td></tr>
+        <tr><td>No dedicated QA</td><td>Nobody is paid to break things</td><td>A29, B22 and C10 are tickets, not goodwill; J2 runs twice; a sprint is not done until its exit demo runs</td></tr>
+        <tr><td>Desktop and mobile packaging land late</td><td>Both are MVP exit criteria (SRS §9.5)</td><td>M7 and C11 sit ahead of the MVP gate, not inside it</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<footer>
+  The same breakdown lives in the repo as <code>docs/06-task-split-3-devs.md</code>, next to the SRS and the development
+  plan it re-cuts. Requirement ids trace back to <code>docs/01-SRS.md</code>; the module ids extend the M0–M13 numbering
+  in <code>docs/05-development-plan.md</code>. Tick-offs are saved in this browser only.
+</footer>
+</div>
+
+<script>
+const DEVS=[{n:1,name:'Platform, sync & release',color:'var(--a)'},
+            {n:2,name:'Clients, leads & AI',color:'var(--b)'},
+            {n:3,name:'Domain server, comms & reporting',color:'var(--c)'}];
+const TRACKS=[{k:'A',name:'Core platform',color:'var(--a)'},
+              {k:'B',name:'Web & desktop',color:'var(--b)'},
+              {k:'C',name:'Mobile & comms',color:'var(--c)'}];
+// module: id, name, owner, depends-on, done-when
+const MODS=[
+['M0','Platform & DevOps',1,'—','PR gates run the RBAC and RLS suite against real Postgres; a tagged release ships API and web with migrations; queued jobs survive a restart'],
+['M14','Client foundations',2,'—','Design tokens, routing, per-module feature folders and CODEOWNERS are in place before three people edit one screen file'],
+['M4a','Leads data & server',3,'M0','Stage history, duplicate detection and import land server-side, on E.164 numbers'],
+['M8a','WhatsApp platform & inbound',3,'M2 (A8)','A tenant connects its own number; inbound creates or links a lead; STOP is honoured; the harness replays webhooks without Meta'],
+['M2','RBAC & tenancy',1,'M0','Every role × endpoint asserted; RLS holds with a deliberately buggy query; notes and messages follow lead visibility'],
+['M6','Admin & settings',3,'M1 (A9)','An owner sets up a workspace — stages, sources, users, exports — without touching SQL'],
+['M1','Auth, users & devices',2,'M0','Refresh rotation and reuse detection proven; a deactivated user is locked out within one request and wiped on next sync; app lock on desktop and mobile'],
+['M3','Sync engine',1,'M2','3-device property test converges; 100k-row initial sync under 60 s; pull cost flat past 10M log rows'],
+['M4b','Lead list & capture',2,'M4a · M3 (A30)','50k leads scroll at 60 fps, filters survive a reload, duplicates warn on create'],
+['M5','Tasks, reminders & home',3,'M9 (A18)','Today counts are computed; reminders fire offline on desktop and mobile; each role\'s home matches its scope'],
+['M4c','Pipeline & Lead 360',2,'M4a · M6 (A16)','Kanban drags offline on tenant-configured stages; the timeline is ordered by event time, not sync time'],
+['M8b','Templates & media',3,'M8a','Template status syncs from Meta; an inbound image is viewable on web and mobile; large files sync last'],
+['M4d','Leads on mobile',2,'M4a · M14','The full lead workflow runs with the network off'],
+['M8d','Sending & throttling',3,'M0 (A24)','A 5,000-recipient send respects the tier limit and pauses on a quality drop'],
+['M7','Desktop packaging',1,'M0 (A28) · M14','Signed installers self-update on Windows 10/11 and macOS Intel and ARM'],
+['M9','Reports',3,'M6 (A16) · M4a','Numbers match a hand-written SQL check for every role scope'],
+['M10','AI marketing',2,'M0 (A24) · M8a','Golden-set pass ≥ 90 %, injection suite green, quotas enforced, nothing sent without a human click'],
+['M8c','Inbox (web + mobile)',2,'M8a · M8b','Outside the 24 h window the UI explains why; a queued offline send delivers on reconnect'],
+['M11','Campaigns',3,'M8b · M8d','Approval gates the send; per-recipient status and attribution are reportable'],
+['M12','Notifications & push',1,'M1 (A9) · M5','Assignment and inbound-message pushes land on both platforms; jobs are idempotent across restarts'],
+['M15','i18n & accessibility',1,'M14','A missing key fails the build; Axe clean on critical screens; the PWA reloads offline'],
+['M13','Quality, security & launch',1,'everything','ASVS L2 signed off, load targets met, restore drill passed, e2e running in CI'],
+];
+// task id -> module
+const MODOF={};
+Object.entries({M0:['A1','A2','A3','A4','A5','A24','A28','C12'],M1:['A9','A10','B3','B25','C2','C3'],M2:['A6','A7','A8','A11','A29'],
+M3:['A19','A20','A21','A22','A23','A30','B4','C8'],M4a:['A12','A13','A14','A15'],M4b:['B5','B6','B9','B28'],
+M4c:['B7','B8','B10'],M4d:['C4','C9'],M5:['B11','B12','B24','C5'],M6:['A16','A17','B18'],M7:['B23','A32','A33'],
+M8a:['C13','C16','C18','C19','C20'],M8b:['C14','C15','B15'],M8c:['B14','C6'],M8d:['C17'],M9:['A18','B13'],
+M10:['B16','C21','C22','C23','C24','C25'],M11:['B17','C26','C27','C28'],M12:['C7','C29'],
+M13:['A25','A26','A27','B22','B29','B30','C10'],M14:['B1','B2','B31','C1','C11'],M15:['A31','B19','B20','B21','C30']})
+ .forEach(([m,ids])=>ids.forEach(id=>MODOF[id]=m));
+// task id -> sprint in the module plan
+const SM={};
+[[1,{1:['A1','A2','A3','C12'],2:['A29','A7'],3:['A8','A19','A30'],4:['A23','A24'],5:['A20','B4','A6'],6:['C8','A28','A11'],
+  7:['B23','A32'],8:['A33','C10','A27'],9:['A4','A5','A31'],10:['C7','A21','B20'],11:['A22','B22'],12:['A25','A26','B21'],
+  13:['C29','B29','B30','B19','C30']}],
+ [2,{1:['B1','B2','B31'],2:['C1','C11'],3:['A9','C2'],4:['B5','B6'],5:['B9','B28','A10'],6:['B7','B8'],7:['C4','C3'],
+  8:['C9','B10','B25'],9:['B3','C23','C21'],10:['B14','C22'],11:['C6','C25'],12:['B16'],13:['C24']}],
+ [3,{1:['C13','A14','A12'],2:['A16','A13','A15'],3:['C18','C16','C20'],4:['C19','A17','B11'],5:['C5','B24'],
+  6:['C14','C15'],7:['B15','C17'],8:['B18'],9:['A18','C26'],10:['B13','B12'],11:['C27','C28'],12:['B17'],13:[]}]]
+ .forEach(([d,by])=>Object.entries(by).forEach(([s,ids])=>ids.forEach(id=>SM[id]=+s)));
+
+const PH_MOD=[{id:'m1',label:'Foundation',s:[1,2]},{id:'m2',label:'Core data',s:[3,4,5]},{id:'m3',label:'MVP build',s:[6,7,8]},
+  {id:'m4',label:'Comms & reports',s:[9,10]},{id:'m5',label:'AI & campaigns',s:[11,12]},{id:'m6',label:'Launch',s:[13]}];
+const PH_TRK=[{id:'t1',label:'Foundation',s:[1,2]},{id:'t2',label:'Sync',s:[3,4]},{id:'t3',label:'MVP core',s:[5,6,7]},
+  {id:'t4',label:'WhatsApp',s:[8,9]},{id:'t5',label:'AI & campaigns',s:[10,11]},{id:'t6',label:'Launch',s:[12]}];
+
+// id, title, days, sprint in the TRACK plan (0 = module cut only), reqs, deps, done-when
+const T = [
+['A1','CI gate against a real Postgres: service container, <code>npm run test:e2e</code>, smoke suite on every PR',2,1,'NFR-MAINT-01','—','A deliberate RBAC regression turns CI red'],
+['A2','Validate env at boot with zod (JWT secrets, <code>ENC_KEY</code>, <code>WA_*</code>, LLM key); complete <code>.env.example</code>',1,1,'NFR-SEC-01','—','API refuses to start with a missing secret, naming it'],
+['A3','OpenAPI 3 published at <code>/docs</code>, every route and error shape',2,1,'SRS §5','—','The other two generate clients from it'],
+['A29','Real API/RBAC integration suite replacing the 100-line smoke script: role × endpoint matrix, RLS test with a deliberately buggy query',4,2,'NFR-MAINT-01','A1','≥70 % coverage on domain, sync and rbac; every role × endpoint asserted'],
+['A7','Teams hierarchy: multi-level <code>manager_id</code>, per-request <code>teamIds</code> cache',2,2,'FR-RBAC-05','—','3-level tree test passes with no N+1 on pull'],
+['A8','Scope notes and messages by parent-lead visibility instead of author/sender',3,3,'FR-RBAC-03','A7','An exec loses a lead\'s notes on reassign, by sync and by REST'],
+['A19','Protocol and schema negotiation with a <code>426</code> upgrade path',2,3,'FR-SYNC-06','—','An old client gets a forced-upgrade message instead of corrupt merges'],
+['A30','Cursor pagination plus filter and sort params on records REST',2,3,'FR-LEAD-04','A3','Lead-list screens page 50k leads without loading them all'],
+['A16','Per-tenant pipeline stages, sources, tags, lost reasons, currency, timezone, working hours — stages stop being a zod enum',3,4,'FR-ADM-02 · FR-LEAD-02','A3','A tenant adds a stage and all three clients render it without a release'],
+['A23','3-device convergence property test (<code>fast-check</code>) in <code>packages/sync</code> — joint work',3,4,'doc 03 §8','A19','1,000 random interleavings converge to one state on all 3 adapters'],
+['A20','Initial-sync paging and bulk load path; 100k rows under 60 s',3,5,'FR-SYNC-05 · NFR-PERF-02','A19','Measured on a mid laptop and recorded in the repo'],
+['A12','<code>lead_stage_history</code> entity written in <code>applyMutation</code>, exposed read-only in pull',2,5,'FR-LEAD-03','—','Every stage change carries actor and timestamp and reaches all clients'],
+['A13','Duplicate detection: phone/email candidates, <code>POST /v1/leads/dedupe-check</code>, merge endpoint',2,5,'FR-LEAD-07','A14','Two offline-created duplicates are flagged and mergeable without data loss'],
+['A15','Import/export API: CSV/XLSX parse, column mapping, dry-run report, dedupe, permission-gated export with audit entry',3,6,'FR-LEAD-08','A13','A 5,000-row dry run reports errors per row and imports nothing'],
+['A14','E.164 normalisation (libphonenumber), tenant default region, backfill migration; WA matching on the full number',1,6,'FR-LEAD-01','—','<code>+91 98…</code>, <code>098…</code> and <code>919 8…</code> resolve to one lead'],
+['A6','Audit log coverage: auth, permission changes, exports, deletes, reassignments; append-only; <code>GET /v1/admin/audit</code> paged',2,6,'FR-RBAC-06','—','Every mutating admin action appears and rows cannot be updated or deleted'],
+['A32','Signed desktop installers in CI: Windows <code>.msi</code>/<code>.exe</code>, notarised macOS <code>.dmg</code>, updater feed — certs ordered in S1',4,6,'NFR-UPD-01','A28','A tagged build installs and self-updates on Win 10/11 and macOS'],
+['A33','Desktop test matrix (WebView2 Win 10/11, macOS Intel and ARM) plus crash reporting',2,7,'risk register','A32','Matrix green; a forced crash reaches Sentry with a symbolised trace'],
+['A17','Tenant data export and erasure on request, retention settings',2,7,'FR-ADM-05 · NFR-PRIV-01','A15','A full-tenant export restores into a clean DB; erasure leaves no rows'],
+['A11','Field-level masking (phone, email for viewer), enforced server-side',2,7,'FR-RBAC-05','A3','Masked fields never leave the server for a viewer, in sync or REST'],
+['A24','Durable job queue (BullMQ/Redis) behind the existing <code>JobQueue</code> interface: retries, DLQ, metrics',3,8,'README gap','A5','Queued sends survive an API restart; failures land in the DLQ'],
+['A9','User lifecycle: invite by email or link, password reset, deactivate with remote-wipe flag; email adapter with a dev log transport',4,8,'FR-AUTH-06','—','A deactivated user is locked out within one request and wiped on next sync'],
+['A18','Reports API: funnel and conversion, pipeline value by stage and owner, won/lost by period, source performance, task completion, leaderboard — all scope-aware',5,9,'FR-REP-02 · FR-REP-03','A16','Numbers match a hand-written SQL check for every role scope'],
+['A21','Conflict records: keep the overwritten value in history and expose a conflicts feed',2,9,'FR-SYNC-04','A12','A two-device same-field edit leaves an auditable loser value'],
+['A4','Structured logs, request ids, Sentry, PII redaction in the log pipeline',2,10,'NFR-OBS-01','—','One request id traces API → sync → queue'],
+['A5','Prometheus metrics and sync-health counters: push/pull latency, rejections by reason, queue depth',2,10,'NFR-OBS-01','A4','A dashboard shows rejection spikes broken down by reason'],
+['A31','i18n infrastructure in <code>packages/shared</code>: catalogs, extraction, en/hi/mr, plural rules',3,10,'NFR-I18N-01','—','A missing key fails the build, not the UI'],
+['A22','<code>change_log</code> compaction and partitioning plus a per-tenant resync tool',3,11,'risk register','A20','Pull cost stays flat past 10M log rows; resync rebuilds one tenant\'s device'],
+['A10','Device registry and offline-session enforcement (<code>offlineSessionDays</code>)',3,11,'FR-AUTH-03','A9','A device past the window must re-auth online and its pushes are rejected'],
+['A25','Rate-limit review, CSP, helmet, OWASP ASVS L2 checklist, dependency scanning',3,12,'NFR-SEC-01','—','Checklist signed off; scanner clean on high severities'],
+['A26','k6 load test: CRUD p95 under 300 ms at 200 concurrent, 1k-change pull under 2 s',2,12,'NFR-PERF-02','A24','Results committed; regressions visible in a nightly run'],
+['A27','Backups with PITR and a tested restore drill',2,12,'NFR-REL-01','—','Restore to a point 20 minutes back, with a written runbook'],
+['A28','Release pipeline: API image, web deploy, version stamping, migration gate',3,12,'M0','A1','A tagged release ships API and web with migrations applied in order'],
+
+['B1','Design system: tokens, components, focus states, WCAG 2.1 AA base (replaces the ad-hoc <code>styles.css</code>)',3,1,'SRS §5','—','Every screen is built from tokens and contrast is checked'],
+['B2','App shell: routing, role-aware nav, ⌘/Ctrl+K command palette, bottom tabs under 768 px',3,1,'SRS §5','B1','Nav reflects permissions; the palette reaches every screen'],
+['B31','Feature-folder layout and CODEOWNERS: break <code>apps/web/src/App.tsx</code> and <code>apps/mobile/App.tsx</code> into per-module folders',2,0,'module cut only','B2','Three owners edit three modules without touching one shared file'],
+['B23','Tauri shell: single instance, deep links, window state, token in the OS keychain',3,2,'M7 · FR-AUTH-04','—','A second launch focuses the running window; the token never hits <code>localStorage</code>'],
+['B3','Session hardening: offline-session countdown, forced re-auth, token storage review',2,2,'FR-AUTH-03','A10','An expired offline session blocks writes with a clear explanation'],
+['B4','Sync UX: offline, syncing, pending, error and conflict states, initial-sync progress, rejection inbox',3,2,'FR-SYNC-02','A19','A rejected offline edit is explained and recoverable, never silently dropped'],
+['B5','Lead list: search, filters (stage, owner, temp, source, tag, date), sort, saved views, virtualised rows',5,3,'FR-LEAD-04','A30','50k leads scroll at 60 fps and filters survive a reload'],
+['B28','Web performance pass: 50k leads under 100 ms render, indexed Dexie queries, bundle budget',3,3,'NFR-PERF-01','B5','Measured and recorded; the budget is enforced in CI'],
+['B6','Lead form: full field set driven by the shared zod schemas, duplicate warning, tags editor',3,4,'FR-LEAD-01 · FR-LEAD-07','A13','Invalid input is caught client-side with the same message the server gives'],
+['B7','Kanban with drag-and-drop, optimistic move and a stage guard',3,4,'FR-LEAD-05','A16','Drag offline, reconnect, the stage holds; columns come from tenant config'],
+['B9','Won / Lost flow with a mandatory lost reason',1,4,'FR-LEAD-02','A16','Lost cannot be saved without a reason on any client path'],
+['B8','Lead 360 rebuild: unified timeline (notes, calls, WhatsApp, stage changes, tasks), next action, quick actions',4,5,'FR-LEAD-06','A12','The timeline is correct offline and ordered by event time, not sync time'],
+['B11','Tasks: list, filters, quick add, overdue and today, complete and snooze',3,5,'FR-TASK-01 · FR-TASK-02','—','Counts are computed, never hard-coded'],
+['B12','Role-aware home: rep widgets against manager pipeline value, overdue count, leaderboard',3,6,'FR-REP-01','A18','Each of the 5 roles sees a home page matching its scope'],
+['B24','Desktop OS notifications, tray, offline reminder scheduling',3,6,'FR-TASK-03 · FR-NOT-01','B11','A reminder fires with the network off and the app in the tray'],
+['B25','Desktop app lock (PIN) and an encrypted local store key',2,6,'FR-AUTH-04','B23','A locked app shows no data until the PIN is entered'],
+['B10','Import wizard (CSV/XLSX, mapping, dry-run report) and export',3,7,'FR-LEAD-08','A15','A messy 5,000-row file is mapped, previewed and imported'],
+['B18','Admin screens: users, invites, roles, teams, pipeline config, sources, tags, lost reasons, tenant and AI settings, WhatsApp connect, audit viewer, export and delete',6,7,'FR-ADM-01…05','A9 · A16 · A17','An owner can set up a new workspace without touching SQL'],
+['B14','WhatsApp inbox: global and per-lead, CSW banner, template picker, delivery ticks, media, queued-offline state',5,8,'FR-WA-03 · FR-WA-04 · FR-WA-07','C19','Outside the 24 h window the UI explains why and offers templates only'],
+['B15','Template manager UI: create, submit, status, variable-to-field mapping',3,9,'FR-WA-05','C14','A rejected template shows Meta\'s reason'],
+['B13','Reports screens: funnel, pipeline by stage and owner, won/lost, source performance, task completion, CSV',5,9,'FR-REP-02','A18','Charts label real values; offline shows the user\'s own scope from local data'],
+['B16','AI screens: copy generator with edit-and-approve, segment builder with preview and save, reply suggestions in the inbox, next-best-action on Lead 360, quota indicator',4,10,'FR-AI-01…05','C21 · C23','Nothing AI-written can leave the app without a human click'],
+['B20','PWA: service worker, install prompt, <code>navigator.storage.persist()</code>, offline shell',2,10,'SRS §2.2','B4','A reload works with the network off'],
+['B19','Web strings plus locale-aware currency and dates (en, hi, mr)',2,10,'NFR-I18N-01','A31','No hard-coded user-facing string remains in <code>apps/web</code>'],
+['B17','Campaign builder: segment → template → schedule → approval → results',4,11,'FR-WA-09','C26 · C27','A manager\'s approval is required before a send starts'],
+['B22','Playwright e2e for critical flows, including offline simulation',4,11,'NFR-MAINT-01','A1','Login → create offline → reconnect → verify, running in CI'],
+['B21','Accessibility audit, keyboard shortcuts, <code>prefers-reduced-motion</code>',2,12,'SRS §5','B18','Axe clean on critical screens; a full keyboard path through a lead'],
+['B29','Error, empty and conflict states with plain-language copy across the app',2,12,'SRS §5','B4','Every failure says what happened and what to do next'],
+['B30','Web release: HTTPS hosting, env config, versioned builds',1,12,'SRS §9.5','A28','A production URL serves a versioned build'],
+
+['C12','Typecheck and build <code>apps/mobile</code> in CI despite it sitting outside the workspace',1,1,'NFR-MAINT-01','A1','A broken shared-type change fails CI on mobile too'],
+['C1','Mobile shell: bottom tabs, navigation, theming, offline banner',3,1,'SRS §2.2','—','Tabs reflect the role and the offline state is always visible'],
+['C13','WhatsApp connect: Embedded Signup, envelope-encrypted tokens, rotation — start Meta business verification in S1',3,1,'FR-WA-01','—','A tenant connects its own number without ops help'],
+['C2','Mobile auth hardening: refresh rotation, SecureStore keys, biometric or PIN lock, offline session',3,2,'FR-AUTH-02…04','A10','Token refresh works after days offline; the lock survives a force-quit'],
+['C3','SQLCipher-encrypted SQLite, key in the keychain, migration from the plain DB',2,2,'FR-AUTH-04','C2','Pulling the file off the device yields nothing readable'],
+['C8','Mobile sync UX: status, pending count, manual sync, wipe on deactivation, initial-sync progress',2,2,'FR-SYNC-02','A19','A deactivated user\'s device wipes itself on the next sync'],
+['C9','Mobile data performance: SQLite indexes in the adapter, list virtualisation',2,3,'NFR-PERF-01','C4','50k local leads scroll without stutter'],
+['C10','Mobile offline and airplane test script (Detox or a recorded manual drill)',3,3,'SRS §9.2','C4','One hour of offline edits reconnects with zero loss'],
+['C4','Mobile leads: list with search and filters, lead detail (timeline, stage change, call and WhatsApp quick actions), add and edit',6,4,'FR-LEAD-01…06','A12 · A16','The full lead workflow runs with the network off'],
+['C11','EAS builds: TestFlight and Play internal track, OTA updates',3,4,'NFR-UPD-01 · SRS §9.5','—','A tester installs from the store track and receives a JS-only OTA fix'],
+['C5','Mobile tasks, Today view, offline local notifications',4,5,'FR-TASK-01…03','—','A reminder fires in airplane mode'],
+['C7','Push registration (FCM/APNs via Expo) and per-user notification preferences',3,5,'FR-NOT-01','A9','Assignment and inbound-message pushes arrive on both platforms'],
+['C18','Inbound assignment rules (round-robin, by source) and an unknown-number policy',2,6,'FR-WA-02 · FR-LEAD-11','—','A new WhatsApp lead lands on the right rep, not always the owner'],
+['C16','Opt-in/opt-out store, STOP keyword handling, marketing-category send block',2,6,'FR-WA-06','—','A STOP blocks every later marketing send to that contact'],
+['C19','Conversation and thread model plus a global inbox API with scope and unread counts',3,6,'FR-WA-03','A8','A rep\'s inbox shows only their own leads\' threads'],
+['C14','Template manager API: create, submit to Meta, sync status, variable mapping',4,7,'FR-WA-05','C13','A status change at Meta lands within one poll cycle'],
+['C20','WhatsApp test harness: sandbox round-trip, webhook replay fixtures, signature tests',3,7,'SRS §9.3','C13','Inbound, status and failure paths are reproducible without Meta'],
+['C6','Mobile notes and WhatsApp thread: send inside the CSW, queue offline, view media, <code>wa.me</code> fallback',4,8,'FR-WA-03 · FR-WA-07 · FR-WA-08','C19','A queued message sends on reconnect and shows its status ticks'],
+['C15','Media messages: fetch from Meta, store in S3/R2, serve, lazy attachment sync',4,8,'FR-WA-02 · FR-SYNC-05','C13','An inbound image is viewable on web and mobile; large files sync last'],
+['C17','Send throttling by messaging tier, quality-rating monitor, retry with backoff',3,9,'FR-WA-09','A24','A 5,000-recipient send respects the tier limit and pauses on a quality drop'],
+['C25','Provider fallback and graceful degradation when offline or out of quota',2,9,'FR-AI-09','C23','A provider outage degrades to rules-based output, never a crash'],
+['C21','Next-best-action endpoint',2,9,'FR-AI-04','—','The suggestion cites the signal it used (last contact, stage age)'],
+['C22','Server-side enhanced lead score plus a nightly batch, reconciled with the offline baseline',3,10,'FR-AI-03','A24','Offline and server scores never disagree by more than a stated margin'],
+['C23','AI plumbing: structured-output retry, response cache, token and cost metering, per-tenant quota surface, model config',3,10,'FR-AI-08 · FR-AI-09','—','Quota exhaustion returns a friendly 429 and is visible in admin'],
+['C30','Mobile i18n wiring (en, hi, mr)',1,10,'NFR-I18N-01','A31','No hard-coded user-facing string remains in <code>apps/mobile</code>'],
+['C26','Campaign model and CRUD API (segment, template, schedule)',3,11,'M11','C14','A saved campaign survives a restart with its segment snapshot'],
+['C24','AI eval harness: 50-sample golden set per language, prompt-injection red team, failure-mode tests',4,11,'doc 04 §C','C23','Golden-set pass ≥ 90 % and the injection suite fully green'],
+['C27','Approval workflow, throttled send worker, per-recipient status',4,12,'FR-WA-09','C17 · C26','A send cannot start unapproved; per-recipient failures are retried or reported'],
+['C28','Campaign results and attribution metrics API',3,12,'M11 · FR-AI-06','C27','Delivered, read, replied and won are attributed back to the campaign'],
+['C29','Scheduled jobs: reminder pushes, campaign dispatch, score refresh',2,12,'FR-NOT-01','A24','Jobs are idempotent across restarts and overlapping runs'],
+];
+
+const SPRINTS_TRACK=[
+ [1,'A1 A2 A3 · certs','B1 B2','C12 C1 C13 · Meta','CI runs the RBAC and RLS suite against real Postgres on every PR',0],
+ [2,'A29 A7','B23 B3 B4','C2 C3','An exec provably cannot read a teammate\'s lead by REST or sync; mobile DB encrypted',0],
+ [3,'A8 A19 A30','B5 B28','C9 C10 C4▸','50k-lead list; notes follow lead visibility; mobile airplane drill scripted',0],
+ [4,'A16 A23/J1','B6 B7 B9','◂C4 C11','Kanban drag-and-drop on tenant-configured stages; 3-device property test green',0],
+ [5,'A20 A12 A13','B8 B11','C5 C7','Lead 360 timeline with stage history; offline reminders fire on desktop and mobile',0],
+ [6,'A15 A14 A6 A32▸','B12 B24 B25','C18 C16 C19','Role-aware home for all 5 roles; desktop tray, notifications and app lock',0],
+ [7,'◂A32 A33 A17 A11','B10 B18▸','C14 C20','MVP gate — J2 airplane drill, signed installers, admin setup without SQL',1],
+ [8,'A24 A9','◂B18 B14','C6 C15','WhatsApp inbox on web and mobile; a queued offline send delivers on reconnect',0],
+ [9,'A18 A21','B15 B13','C17 C25 C21','Templates outside the 24 h window; reports match hand-written SQL per role',0],
+ [10,'A4 A5 A31','B16 B20 B19','C22 C23 C30','AI copy, segments, replies and next-best-action behind quota and opt-in',0],
+ [11,'A22 A10','B17 B22','C26 C24','Campaign builder with approval; AI golden set ≥ 90 %, injection suite green',0],
+ [12,'A25 A26 A27 A28','B21 B29 B30','C27 C28 C29','Launch gate — J2, J3, J4, load test, store submissions',1],
+];
+const DEMOS_MOD=[
+ 'CI gates on real Postgres · web and mobile broken into per-module folders with CODEOWNERS · Meta verification filed',
+ 'Role × endpoint matrix green · tenant-configurable stages land · mobile shell and store builds',
+ 'Notes follow lead visibility · cursor pagination · mobile auth and encrypted DB · WhatsApp inbound creates leads',
+ '3-device property test converges · lead list over 50k rows · scope-aware WhatsApp inbox API',
+ 'Lead capture with duplicate warning · sync status UX · offline reminders on mobile and desktop',
+ 'Kanban and Lead 360 on tenant stages · templates and media from Meta · mobile sync status',
+ 'Desktop shell and the first signed build · leads on mobile offline · throttled sending',
+ 'MVP gate — J2 airplane drill, signed installers, admin setup without SQL, import wizard',
+ 'Reports API matches SQL per role · AI plumbing and next-best-action · campaign model',
+ 'WhatsApp inbox on web · report screens · nightly lead score · push registration',
+ 'Inbox on mobile · campaign send with approval · change-log compaction · e2e in CI',
+ 'AI copy and segments in the product · campaign builder · security and load tests',
+ 'Launch gate — J2, J3, J4, i18n and accessibility pass, store submissions',
+];
+
+const KEY='dd-3dev-tasks-v1';
+let done={}; try{ done=JSON.parse(localStorage.getItem(KEY)||'{}')||{}; }catch(e){ done={}; }
+const save=()=>{ try{ localStorage.setItem(KEY,JSON.stringify(done)); }catch(e){} };
+
+let mode='module';
+const sel=new Set(['1','2','3']);
+const phSel=new Set();
+let query='', hideDone=false;
+
+const ownerOfMod={}; MODS.forEach(m=>ownerOfMod[m[0]]=m[2]);
+const ownerOf=id=>ownerOfMod[MODOF[id]];
+const sprintOf=x=>mode==='module'?SM[x[0]]:x[3];
+const phases=()=>mode==='module'?PH_MOD:PH_TRK;
+const nSprints=()=>mode==='module'?13:12;
+const inPlan=x=>mode==='module'||x[3]>0;
+const daysOf=ids=>ids.reduce((n,i)=>n+(T.find(t=>t[0]===i)||[0,0,0])[2],0);
+const strip=h=>h.replace(/<[^>]+>/g,'');
+
+// ---- module table
+document.querySelector('#modtable tbody').innerHTML = MODS.map(m=>{
+  const ids=Object.keys(MODOF).filter(i=>MODOF[i]===m[0]);
+  const sp=ids.map(i=>SM[i]);
+  return `<tr><td class="mid d${m[2]}">${m[0]}<div style="font-family:var(--body);font-weight:500;color:var(--ink);white-space:normal">${m[1]}</div></td>
+    <td class="ids d${m[2]}">Dev ${m[2]}</td><td class="sp">${daysOf(ids)} d<div class="phase">${ids.length} tasks</div></td>
+    <td class="sp">S${Math.min(...sp)}–S${Math.max(...sp)}</td><td class="ids">${m[3]}</td><td>${m[4]}</td></tr>`;
+}).join('');
+
+// ---- controls
+function buildChips(){
+  const groups = mode==='module'
+    ? DEVS.map(d=>({k:String(d.n),label:'Dev '+d.n}))
+    : TRACKS.map(t=>({k:t.k,label:'Track '+t.k}));
+  sel.clear(); groups.forEach(g=>sel.add(g.k));
+  document.getElementById('ownerchips').innerHTML = groups.map(g=>
+    `<button class="chip" data-g="${g.k}" aria-pressed="true">${g.label}</button>`).join('');
+  phSel.clear(); phases().forEach(p=>phSel.add(p.id));
+  document.getElementById('phasechips').innerHTML = phases().map(p=>
+    `<button class="chip" data-p="${p.id}" aria-pressed="true">${p.label}</button>`).join('');
+  document.querySelectorAll('[data-g]').forEach(b=>b.addEventListener('click',()=>{
+    const k=b.dataset.g; sel.has(k)?sel.delete(k):sel.add(k);
+    if(!sel.size) groups.forEach(g=>sel.add(g.k));
+    render();
+  }));
+  document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>{
+    const k=b.dataset.p; phSel.has(k)?phSel.delete(k):phSel.add(k);
+    if(!phSel.size) phases().forEach(p=>phSel.add(p.id));
+    render();
+  }));
+}
+document.querySelectorAll('#mode button').forEach(b=>b.addEventListener('click',()=>{
+  mode=b.dataset.mode;
+  document.querySelectorAll('#mode button').forEach(x=>x.setAttribute('aria-pressed', x.dataset.mode===mode));
+  buildChips(); render();
+}));
+document.getElementById('q').addEventListener('input',e=>{query=e.target.value.toLowerCase().trim();render();});
+document.getElementById('hidedone').addEventListener('change',e=>{hideDone=e.target.checked;render();});
+
+function groupKey(x){ return mode==='module' ? String(ownerOf(x[0])) : x[0][0]; }
+function matches(x){
+  if(!inPlan(x)) return false;
+  if(!sel.has(groupKey(x))) return false;
+  const ph=(phases().find(p=>p.s.includes(sprintOf(x)))||{}).id;
+  if(!phSel.has(ph)) return false;
+  if(hideDone&&done[x[0]]) return false;
+  if(query){
+    const hay=(x[0]+' '+strip(x[1])+' '+x[4]+' '+x[5]+' '+strip(x[6])+' S'+sprintOf(x)+' '+MODOF[x[0]]).toLowerCase();
+    if(!hay.includes(query)) return false;
+  }
+  return true;
+}
+
+function render(){
+  document.querySelectorAll('[data-g]').forEach(b=>b.setAttribute('aria-pressed', sel.has(b.dataset.g)));
+  document.querySelectorAll('[data-p]').forEach(b=>b.setAttribute('aria-pressed', phSel.has(b.dataset.p)));
+  const pool=T.filter(inPlan);
+
+  // tiles
+  const units = mode==='module'
+    ? DEVS.map(d=>({key:String(d.n), label:`Dev ${d.n} · ${d.name}`, color:d.color,
+        rows:pool.filter(x=>String(ownerOf(x[0]))===String(d.n)),
+        sub:MODS.filter(m=>m[2]===d.n).map(m=>m[0]).join(' ')}))
+    : TRACKS.map(t=>({key:t.k, label:`Track ${t.k} · ${t.name}`, color:t.color,
+        rows:pool.filter(x=>x[0][0]===t.k), sub:''}));
+  const allD=pool.reduce((n,x)=>n+x[2],0), allDone=pool.filter(x=>done[x[0]]).reduce((n,x)=>n+x[2],0);
+  document.getElementById('tiles').innerHTML = units.map(u=>{
+    const tot=u.rows.reduce((n,x)=>n+x[2],0), dn=u.rows.filter(x=>done[x[0]]).reduce((n,x)=>n+x[2],0);
+    return `<div class="tile"><span class="stripe" style="background:${u.color}"></span>
+      <div class="k">${u.label}</div><div class="v">${tot}<small>ideal days</small></div>
+      <div class="sub">${u.rows.length} tasks${u.sub?' · '+u.sub:''} · ${dn} d done</div>
+      <div class="bar"><i style="width:${tot?Math.round(dn/tot*100):0}%;background:${u.color}"></i></div></div>`;
+  }).join('') + `<div class="tile"><span class="stripe" style="background:var(--accent)"></span>
+      <div class="k">Whole plan</div><div class="v">${allD}<small>days · ${pool.length} tasks</small></div>
+      <div class="sub">${nSprints()} sprints ≈ ${nSprints()*2} weeks · MVP gate at S${mode==='module'?8:7}</div>
+      <div class="bar"><i style="width:${allD?Math.round(allDone/allD*100):0}%;background:var(--accent)"></i></div></div>`;
+
+  document.getElementById('listnote').textContent = mode==='module'
+    ? `${pool.length} tasks grouped by module, each module under one owner. Filter by owner or phase, search by text, requirement id or file.`
+    : `${pool.length} tasks grouped by track, each track owning a layer of the stack. B31 is hidden: it exists only in the module cut.`;
+  document.getElementById('sprintnote').textContent = mode==='module'
+    ? '13 two-week sprints, about 7.4 days per developer per sprint, no sprint above 8. The last sprint is deliberately light: J2, J3 and J4 take it.'
+    : '12 two-week sprints, about 7.5 days per developer per sprint. ▸ and ◂ mark a task split across two sprints.';
+
+  // list
+  const host=document.getElementById('list');
+  let shown=0, shownD=0, html='';
+  if(mode==='module'){
+    for(const m of MODS){
+      if(!sel.has(String(m[2]))) continue;
+      const rows=pool.filter(x=>MODOF[x[0]]===m[0]&&matches(x)).sort((a,b)=>SM[a[0]]-SM[b[0]]||a[0].localeCompare(b[0]));
+      if(!rows.length) continue;
+      const d=rows.reduce((n,x)=>n+x[2],0); shown+=rows.length; shownD+=d;
+      html+=`<div class="group"><div class="ghead"><span class="dot" style="background:${DEVS[m[2]-1].color}"></span>
+        <h3>${m[0]} · ${m[1]}</h3><span class="owner d${m[2]}">Dev ${m[2]}</span>
+        <span class="meta">${rows.length} shown · ${d} d · deps ${m[3]}</span></div><div class="rows">`
+        + rows.map(taskRow).join('') + `</div></div>`;
+    }
+  } else {
+    for(const t of TRACKS){
+      if(!sel.has(t.k)) continue;
+      const rows=pool.filter(x=>x[0][0]===t.k&&matches(x)).sort((a,b)=>a[3]-b[3]||a[0].localeCompare(b[0]));
+      if(!rows.length) continue;
+      const d=rows.reduce((n,x)=>n+x[2],0); shown+=rows.length; shownD+=d;
+      html+=`<div class="group"><div class="ghead"><span class="dot" style="background:${t.color}"></span>
+        <h3>Track ${t.k} · ${t.name}</h3><span class="meta">${rows.length} shown · ${d} d</span></div><div class="rows">`
+        + rows.map(taskRow).join('') + `</div></div>`;
+    }
+  }
+  host.innerHTML = html || `<div class="empty">No task matches these filters.</div>`;
+  document.getElementById('count').textContent=`${shown} of ${pool.length} tasks · ${shownD} d shown`;
+  host.querySelectorAll('input[type=checkbox]').forEach(cb=>cb.addEventListener('change',()=>{
+    const id=cb.id.slice(3); if(cb.checked) done[id]=1; else delete done[id];
+    save(); render();
+  }));
+
+  renderSprints();
+}
+
+function taskRow(x){
+  const on=!!done[x[0]];
+  const extra = mode==='module' ? `<span class="ref">${MODOF[x[0]]}</span>` : '';
+  return `<div class="task${on?' on':''}">
+    <input type="checkbox" id="cb-${x[0]}" ${on?'checked':''} aria-label="${x[0]} done">
+    <label class="tid" for="cb-${x[0]}">${x[0]}</label>
+    <div class="ttl">${x[1]}</div><div class="days">${x[2]} d</div>
+    <div class="sub2"><b>Done when</b> ${x[6]}</div>
+    <div class="refs"><span class="ref s">S${sprintOf(x)}</span>${extra}<span class="ref">${x[4]}</span>
+      <span class="ref">deps ${x[5]}</span></div></div>`;
+}
+
+function renderSprints(){
+  const head=document.getElementById('sprinthead');
+  const body=document.querySelector('#sprints tbody');
+  if(mode==='module'){
+    head.innerHTML='<th>Sprint</th>'+DEVS.map(d=>`<th>Dev ${d.n} · ${d.name}</th>`).join('')+'<th>Exit demo</th>';
+    body.innerHTML=Array.from({length:13},(_,i)=>i+1).map(s=>{
+      const cells=DEVS.map(d=>{
+        const ids=Object.keys(SM).filter(id=>SM[id]===s&&ownerOf(id)===d.n);
+        const dd=daysOf(ids);
+        return `<td class="ids d${d.n}">${ids.join(' ')||'—'}${dd?`<div class="phase">${dd} d</div>`:''}</td>`;
+      }).join('');
+      const gate=(s===8||s===13)?' class="gate"':'';
+      return `<tr${gate}><td class="sp">S${s}<div class="phase">${(PH_MOD.find(p=>p.s.includes(s))||{}).label}</div></td>${cells}<td>${DEMOS_MOD[s-1]}</td></tr>`;
+    }).join('');
+  } else {
+    head.innerHTML='<th>Sprint</th><th>A · Platform</th><th>B · Web &amp; desktop</th><th>C · Mobile &amp; comms</th><th>Exit demo</th>';
+    body.innerHTML=SPRINTS_TRACK.map(s=>
+      `<tr${s[5]?' class="gate"':''}><td class="sp">S${s[0]}<div class="phase">${(PH_TRK.find(p=>p.s.includes(s[0]))||{}).label}</div></td>
+       <td class="ids d1">${s[1]}</td><td class="ids d2">${s[2]}</td><td class="ids d3">${s[3]}</td><td>${s[4]}</td></tr>`).join('');
+  }
+}
+
+buildChips();
+render();
+</script>
+</body>
+</html>
