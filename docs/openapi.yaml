@@ -20,6 +20,8 @@ tags:
   - { name: sync }
   - { name: records }
   - { name: admin }
+  - { name: tenant }
+  - { name: leads }
   - { name: whatsapp }
   - { name: marketing }
   - { name: docs }
@@ -65,6 +67,62 @@ components:
         id: { type: string }
         status: { type: string, enum: [applied, rejected] }
         reason: { type: string, enum: [forbidden, unknown_entity, clock_skew, conflict, invalid] }
+    TenantSettings:
+      type: object
+      description: A16 · Per-tenant configuration. Stages are data, not a compiled-in enum.
+      required: [stages, wonStage, lostStage, currency, timezone, defaultRegion]
+      properties:
+        stages: { type: array, minItems: 2, maxItems: 20, items: { type: string, maxLength: 40 } }
+        wonStage: { type: string, description: must be a member of `stages` }
+        lostStage: { type: string, description: must be a member of `stages` }
+        sources: { type: array, items: { type: string } }
+        tags: { type: array, items: { type: string } }
+        lostReasons: { type: array, items: { type: string } }
+        currency: { type: string, minLength: 3, maxLength: 3 }
+        timezone: { type: string }
+        defaultRegion: { type: string, pattern: '^[A-Z]{2}$', description: ISO 3166-1 alpha-2, used to parse phone numbers }
+        workingHours:
+          type: object
+          properties:
+            days: { type: array, items: { type: integer, minimum: 0, maximum: 6 }, description: '0 = Sunday' }
+            start: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+            end: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+        aiEnabled: { type: boolean }
+        aiMonthlyQuota: { type: integer }
+        offlineSessionDays: { type: integer, minimum: 1, maximum: 90 }
+    TenantSettingsPatch:
+      description: Any subset of TenantSettings; each field is validated in full.
+      allOf: [{ $ref: '#/components/schemas/TenantSettings' }]
+    DuplicateCandidate:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, description: replaced with a placeholder when `visible` is false }
+        company: { type: [string, 'null'] }
+        phone: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        ownerId: { type: string, format: uuid }
+        stage: { type: string }
+        reasons: { type: array, items: { type: string, enum: [phone, email, 'name+company'] } }
+        visible: { type: boolean, description: false when the candidate belongs to someone the caller cannot see }
+    ImportReport:
+      type: object
+      properties:
+        dryRun: { type: boolean }
+        total: { type: integer }
+        created: { type: integer }
+        skipped: { type: integer }
+        errors: { type: integer }
+        rows:
+          type: array
+          items:
+            type: object
+            properties:
+              row: { type: integer, description: line number in the file, header counted as line 1 }
+              action: { type: string, enum: [create, skip, error] }
+              reason: { type: string }
+              duplicateOf: { type: string, format: uuid }
+              name: { type: string }
     Session:
       type: object
       required: [accessToken, refreshToken, expiresIn, offlineSessionDays, user]
@@ -274,6 +332,145 @@ paths:
       summary: Soft-delete one row (writes a tombstone other devices pull).
       responses:
         '200': { description: Deleted. }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/tenant/settings:
+    get:
+      tags: [tenant]
+      summary: This workspace's configuration — stages, sources, currency, timezone, working hours.
+      description: |
+        Any signed-in user may read it: the clients cannot render a pipeline without knowing the
+        stage list. Clients cache the result locally and fall back to the built-in defaults offline.
+      responses:
+        '200': { description: Resolved settings — every field present, defaults filled in., content: { application/json: { schema: { $ref: '#/components/schemas/TenantSettings' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      tags: [tenant]
+      summary: Change part of the configuration. Requires `settings:manage`.
+      description: |
+        Partial update. Rejected with `settings_invalid` if the result would be inconsistent —
+        a `wonStage` that is not in `stages`, duplicate stage names, or dropping a stage that
+        still has leads in it.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TenantSettingsPatch' } } }
+      responses:
+        '200': { description: The settings after the change., content: { application/json: { schema: { $ref: '#/components/schemas/TenantSettings' } } } }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/leads/dedupe-check:
+    post:
+      tags: [leads]
+      summary: Leads that look like the one described. Requires `lead:read`.
+      description: |
+        Phone and email match exactly (both are normalised on write), name matches with company
+        case-insensitively. Candidates the caller may not see are returned without contact
+        details, so two reps cannot keep recreating the same lead invisibly.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone: { type: [string, 'null'] }
+                email: { type: [string, 'null'] }
+                name: { type: [string, 'null'] }
+                company: { type: [string, 'null'] }
+                excludeId: { type: string, format: uuid, description: the lead being edited }
+      responses:
+        '201':
+          description: Candidates, strongest match first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  candidates: { type: array, items: { $ref: '#/components/schemas/DuplicateCandidate' } }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/leads/{id}/merge:
+    post:
+      tags: [leads]
+      summary: Merge a duplicate into this lead. Requires `lead:update` on both.
+      description: |
+        The target keeps every value it already has and gains the ones it is missing; notes,
+        messages, tasks and stage history move across; the duplicate is tombstoned so other
+        devices converge. Nothing a human typed is overwritten.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid }, description: the lead to keep }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [duplicateId]
+              properties: { duplicateId: { type: string, format: uuid } }
+      responses:
+        '201':
+          description: What the merge did.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  merged: { type: boolean }
+                  targetId: { type: string, format: uuid }
+                  duplicateId: { type: string, format: uuid }
+                  filled: { type: array, items: { type: string }, description: fields the target gained }
+                  movedRows: { type: integer, description: notes, messages, tasks and history moved }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: One of the two leads does not exist., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /v1/leads/import:
+    post:
+      tags: [leads]
+      summary: Import leads from CSV. Requires `lead:create`.
+      description: |
+        **Dry run by default** — pass `dryRun: false` to write. The report lists every row that
+        would be created, skipped or rejected, with the reason, so a 5 000-row file with three bad
+        rows can be fixed before anything is created. Duplicates inside the file and already in
+        the workspace are both detected. Hard limit 5 000 rows.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [csv, mapping]
+              properties:
+                csv: { type: string, description: the file contents, maxLength: 5000000 }
+                mapping:
+                  type: object
+                  description: CSV column header → lead field; '' ignores the column. One column must map to `name`.
+                  additionalProperties:
+                    type: string
+                    enum: ['', name, company, phone, email, interest, source, stage, temp, valueMinor, note]
+                dryRun: { type: boolean, default: true }
+                ownerId: { type: string, format: uuid, description: who owns the imported leads; defaults to the caller }
+                skipDuplicates: { type: boolean, default: true }
+      responses:
+        '201': { description: Per-row report., content: { application/json: { schema: { $ref: '#/components/schemas/ImportReport' } } } }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/leads/export:
+    get:
+      tags: [leads]
+      summary: Export visible leads as CSV. Requires `export:read`.
+      description: Scoped to what the caller may see, and written to the audit log every time.
+      responses:
+        '200':
+          description: CSV text plus its filename and row count.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  filename: { type: string }
+                  rows: { type: integer }
+                  csv: { type: string }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /v1/admin/users:

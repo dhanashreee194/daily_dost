@@ -1,3 +1,49 @@
-{ "expo": { "name": "SimpleCRM", "slug": "simplecrm", "version": "0.1.0", "orientation": "portrait", "userInterfaceStyle": "automatic",
-  "ios": { "bundleIdentifier": "com.simplecrm.mobile" }, "android": { "package": "com.simplecrm.mobile" },
-  "plugins": ["expo-secure-store", "expo-sqlite"] } }
+{
+  "expo": {
+    "name": "SimpleCRM",
+    "slug": "simplecrm",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.simplecrm.mobile",
+      "supportsTablet": false,
+      "buildNumber": "1",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.simplecrm.mobile",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#2f6f5e"
+      },
+      "permissions": [
+        "INTERNET"
+      ]
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-sqlite"
+    ],
+    "scheme": "simplecrm",
+    "icon": "./assets/icon.png",
+    "backgroundColor": "#f6f7f5",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "fallbackToCacheTimeout": 0
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#f6f7f5"
+    }
+  }
+}

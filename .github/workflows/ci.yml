@@ -65,7 +65,7 @@ jobs:
           done
           curl -fsS http://localhost:3000/health || { echo '--- api did not start ---'; cat /tmp/api.log; exit 1; }
 
-      - name: Black-box suite (40 checks)
+      - name: Black-box suite (prints its own check count)
         env:
           API: http://localhost:3000
           SEED_PASSWORD: Demo@12345
@@ -103,3 +103,6 @@ jobs:
         run: npm ci --prefix apps/mobile || npm install --prefix apps/mobile
       - name: Typecheck mobile against the shared packages
         run: npm run typecheck --prefix apps/mobile
+      - name: App config resolves (C11 · catches a missing icon or a malformed app.json)
+        working-directory: apps/mobile
+        run: npx expo config --type public > /dev/null

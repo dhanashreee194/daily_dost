@@ -5,9 +5,11 @@ import { AuthModule } from './auth/auth.module';
 import { Public } from './auth/decorators';
 import { DbModule } from './db/db.module';
 import { DocsModule } from './docs/docs.module';
+import { LeadsModule } from './leads/leads.module';
 import { MarketingModule } from './marketing/marketing.module';
 import { RecordsModule } from './records/records.module';
 import { SyncModule } from './sync/sync.module';
+import { TenantModule } from './tenant/tenant.module';
 import { WhatsappModule } from './whatsapp/whatsapp.module';
 
 @Controller('health')
@@ -18,7 +20,7 @@ class HealthController {
 @Module({
   imports: [
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
-    DbModule, AuthModule, SyncModule, RecordsModule, WhatsappModule, MarketingModule, DocsModule,
+    DbModule, TenantModule, AuthModule, SyncModule, RecordsModule, LeadsModule, WhatsappModule, MarketingModule, DocsModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

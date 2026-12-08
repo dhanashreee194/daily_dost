@@ -4,6 +4,7 @@ import { Login } from '../features/auth/Login';
 import { startEngine, wipeLocal } from '../sync/store';
 import { loadSession, logout, type Session } from './session';
 import { SessionProvider } from './session-context';
+import { SettingsProvider } from './settings-context';
 import { Shell } from './Shell';
 
 /**
@@ -17,9 +18,11 @@ export function App() {
   if (!session) return <Login onDone={setSession} />;
   return (
     <SessionProvider value={session}>
-      <HashRouter>
-        <Shell onLogout={async () => { logout(); await wipeLocal(); setSession(null); }} />
-      </HashRouter>
+      <SettingsProvider>
+        <HashRouter>
+          <Shell onLogout={async () => { logout(); await wipeLocal(); setSession(null); }} />
+        </HashRouter>
+      </SettingsProvider>
     </SessionProvider>
   );
 }
