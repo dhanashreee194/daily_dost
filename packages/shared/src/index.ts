@@ -2,6 +2,7 @@ export * from './rbac';
 export * from './hlc';
 export * from './lww';
 export * from './entities';
+export * from './tenant-settings';
 export * from './sync';
 export * from './scoring';
 export * from './segment';

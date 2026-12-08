@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { DEFAULT_STAGES, TEMPERATURES, can, leadScore, type Role } from '@simplecrm/shared';
+import { TEMPERATURES, can, leadScore, type Role } from '@simplecrm/shared';
 import { engine, useRows } from '../../sync/store';
+import { useStages } from '../../app/settings-context';
 import type { Lead, Message, Note } from '../../app/types';
 import { money } from '../../ui/format';
 
@@ -12,6 +13,7 @@ export function LeadDrawer({ id, role, userId, onClose }: { id: string; role: Ro
   const msgs = useRows<Message>('messages').filter((m) => m.leadId === id).sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
   const [note, setNote] = useState('');
   const [text, setText] = useState('');
+  const { stages, lostStage } = useStages();
   if (!lead) return null;
 
   const edit = can(role, 'lead:update');
@@ -33,11 +35,12 @@ export function LeadDrawer({ id, role, userId, onClose }: { id: string; role: Ro
           {lead.email && <a className="btn" href={`mailto:${lead.email}`}>Email</a>}
         </div>
 
-        <div className="stage">{DEFAULT_STAGES.filter((s) => s !== 'Lost').map((s, i) =>
-          <div key={s} className={i <= DEFAULT_STAGES.indexOf(lead.stage as never) ? 'on' : ''} title={s} />)}</div>
+        {/* The track skips the lost stage: it is an outcome, not a step forward. */}
+        <div className="stage">{stages.filter((s) => s !== lostStage).map((s, i) =>
+          <div key={s} className={i <= stages.indexOf(lead.stage) ? 'on' : ''} title={s} />)}</div>
         <div className="row-inline">
-          <select disabled={!edit} value={lead.stage} aria-label="Stage" onChange={(e) => set({ stage: e.target.value, ...(e.target.value === 'Lost' ? { lostReason: 'Not specified' } : {}) })}>
-            {DEFAULT_STAGES.map((s) => <option key={s}>{s}</option>)}
+          <select disabled={!edit} value={lead.stage} aria-label="Stage" onChange={(e) => set({ stage: e.target.value, ...(e.target.value === lostStage ? { lostReason: 'Not specified' } : {}) })}>
+            {stages.map((s) => <option key={s}>{s}</option>)}
           </select>
           <select disabled={!edit} value={lead.temp} aria-label="Temperature" onChange={(e) => set({ temp: e.target.value })}>
             {TEMPERATURES.map((s) => <option key={s}>{s}</option>)}

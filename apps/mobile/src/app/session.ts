@@ -8,7 +8,7 @@ const KEY = 'session';
 export interface Sess {
   accessToken: string;
   refreshToken: string;
-  user: { id: string; name: string; role: Role; tenantId: string };
+  user: { id: string; name: string; email: string; role: Role; tenantId: string };
 }
 
 export async function post(path: string, body: unknown) {

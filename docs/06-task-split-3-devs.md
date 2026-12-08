@@ -470,7 +470,7 @@ Estimate 2 d (Dev 2, S1) — 1 d web, 0.5 d mobile, 0.5 d the lint rule and CODE
 
 # 11 · Status
 
-## S1 — merged on `s1/foundation`
+## S1 — `s1/foundation` (PR #1)
 
 | Task | Owner | What landed |
 |---|---|---|
@@ -489,3 +489,34 @@ Estimate 2 d (Dev 2, S1) — 1 d web, 0.5 d mobile, 0.5 d the lint rule and CODE
 - **C13 (WhatsApp connect)** — the `/v1/whatsapp/connect` endpoint and envelope-encrypted token storage already exist and are now in the contract. Embedded Signup, token rotation and **Meta business verification** need a Meta app, a business account and ops credentials. File the verification now: it is the long pole in M8a.
 - **A1's `test:e2e` is not idempotent.** It passes on a fresh database and fails on a second run against the same one, because it creates rows and asserts exact counts. Fine in CI, a trap locally: reset the database between runs, or give the suite a teardown (worth a ticket in S2).
 - **CODEOWNERS is inert** until the three handles replace the placeholders and "Require review from Code Owners" is switched on for the default branch.
+
+## S2 — on `s2/stages-dedupe-teams`
+
+| Task | Owner | What landed |
+|---|---|---|
+| **A16** | Dev 3 | Tenant settings are a contract, not an enum: `packages/shared/src/tenant-settings.ts` (stages, won/lost, sources, tags, lost reasons, currency, timezone, dialling region, working hours, AI quota) with `resolveTenantSettings` — a corrupt field falls back on its own instead of discarding the workspace — and `validateSettingsPatch`. `GET/PATCH /v1/tenant/settings`, 30 s per-process cache, audited writes. A stage is now checked against the tenant's list on every push, so `"Site visit"` works with no deploy; removing a stage that still has leads is refused and the refusal names it. `OPEN_STAGES` and `DEFAULT_STAGES` are deprecated; web and mobile render the workspace's own stages, with the last known copy cached for a cold offline start. |
+| **A13** | Dev 3 | `POST /v1/leads/dedupe-check` — exact phone (E.164), case-insensitive email, and name+company together. A candidate the actor may not read is still reported, with its details masked, so two reps cannot silently duplicate each other's work. `POST /v1/leads/{id}/merge` fills only the target's empty fields, unions tags, moves notes, messages, tasks and stage history, tombstones the duplicate and writes an audit row. The web lead form shows the warning while the rep types (B28, brought forward because A13 made it cheap). |
+| **A15** | Dev 3 | RFC 4180 CSV in `apps/api/src/common/csv.ts` (5 unit tests). `POST /v1/leads/import` is a **dry run by default**: a per-row report of create / skip / error, duplicates inside the file and already in the workspace, phones normalised, stages checked against the workspace, 5000-row cap. `GET /v1/leads/export` is permission-gated by `export:read` scope and always audited. |
+| **A7** | Dev 1 | The recursive team-hierarchy query moved out of the request path into `TeamsService` with a 30 s TTL cache, invalidated when a user is created — a manager sees a new report's leads immediately, not a cache lifetime later. |
+| **A29** | Dev 1 | Two new suites. A **role × endpoint matrix**: 20 routes × 5 roles, written out by hand so a change to `PERMISSIONS` has to be made twice, on purpose, and printed as a table in the CI log. An **RLS suite** (`npm run test:rls`) that connects as `crm_app` and runs deliberately buggy queries — no `where tenant_id` anywhere — proving Postgres holds the line: cross-tenant reads, updates, deletes, tenant reassignment and smuggled inserts all come back empty or rejected, and a transaction with no `app.tenant_id` sees nothing at all. |
+| **C1** | Dev 2 | Mobile shell: `app/routes.ts` is the registry (the mobile twin of the web's `routes.tsx`, and the only mobile file that imports more than one feature), `app/Shell.tsx` owns permission-filtered bottom tabs, the offline banner and the open-lead state. Four screens — Today, Leads (search, capture, lead sheet with tenant stages), Tasks (tick off offline), You (sync state, workspace, sign out). 44 pt touch targets, tokens only, no navigation dependency: the app has four tabs and no deep links until C9. |
+| **C11** | Dev 2 | `apps/mobile/eas.json` with development / preview / production profiles (channels, API URL per profile, APK for testers, app-bundle for the store, `autoIncrement` against remote versions) and a `submit` profile for the Play internal track. `app.json` filled in: scheme, runtime version policy, permissions, icon, adaptive icon and splash drawn from the same tokens. CI runs `expo config` so a malformed config or missing asset fails there, not on a build machine. |
+
+**Two defects the role matrix found, both fixed in this branch**
+
+1. `DELETE /v1/records/leads/{id}` on a row the server has never seen answered **200 applied to every role**, viewer included. The delete-of-a-missing-row shortcut sat above the permission check.
+2. A caller with no write permission at all was told whether their payload parsed before being told they could not write.
+
+Both come from the same ordering: `applyMutation` now runs a **role-level gate** — may this role write this kind of row at all — before the idempotency insert, validation or any row lookup, and keeps the row-level `canOnRow` check where it was.
+
+**Also changed, deliberately**
+
+- **A merge needs `lead:update` on both rows, not `lead:delete` on the duplicate.** Only the owner has `lead:delete`, so the original rule left the people who actually create duplicates — sales execs — unable to clean up after themselves. Nothing is destroyed by a merge: the duplicate keeps its row and points at the survivor.
+- The e2e suite **prints its own check count** (110 on a fresh database, plus 18 RLS checks), so no CI label or README can go stale again.
+
+**Not done in S2, and why**
+
+- **EAS builds have never run.** `eas.json` is configuration; a build needs an Expo account and project id, an Apple distribution certificate and a Play service-account key. Those are credentials, and they belong to whoever owns the developer accounts. `apps/mobile/README.md` says exactly which commands they run once.
+- **The admin screen for settings does not exist yet** (B25 owns it). Stages are changed with a `PATCH`, which is fine for the team and not fine for a customer.
+- **`test:e2e` is still not idempotent** — the S1 note stands. It now creates more rows than before, so reset the database between runs.
+- **The mobile shell has no deep links** (C9) and no lead detail beyond the sheet (C4).

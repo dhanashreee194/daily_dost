@@ -16,7 +16,8 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, posix } from 'node:path';
 
 const ROOTS = ['apps/web/src', 'apps/mobile/src'];
-const ALLOWED_COMPOSERS = ['app/App.tsx', 'app/Shell.tsx', 'app/routes.tsx'];
+// routes.ts is the mobile registry (no JSX in it, hence .ts); routes.tsx is the web one.
+const ALLOWED_COMPOSERS = ['app/App.tsx', 'app/Shell.tsx', 'app/routes.tsx', 'app/routes.ts'];
 const HEX = /#[0-9a-fA-F]{3,8}\b/;
 const IMPORT = /(?:^|\n)\s*(?:import|export)[^;\n]*?from\s*['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/g;
 

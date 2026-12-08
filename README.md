@@ -44,18 +44,26 @@ Sign in at http://localhost:5173 with workspace `demo`; the seeded users (one pe
 Desktop: install Rust, then `npm run desktop:dev` (see apps/desktop/README.md).
 Mobile: `cd apps/mobile && npm install && npx expo start` (Android emulator: `EXPO_PUBLIC_API_URL=http://10.0.2.2:3000`).
 
-Smoke test (needs API running + seeded DB): `npm run test:e2e`
+Smoke test (needs API running + a freshly seeded DB): `npm run test:e2e` — the black-box suite
+followed by the RLS suite. It is not idempotent: reset the database between runs.
+Row Level Security on its own (needs only `DATABASE_URL`): `npm run test:rls`
 Module boundaries (who may import what, see `docs/06-task-split-3-devs.md` §10.6): `npm run lint`
 
 ## What is verified vs. not
 **CI runs all of this on every push and pull request** (`.github/workflows/ci.yml`): module-boundary check,
-typecheck, unit tests, builds, then migrate + seed + a 40-check black-box suite (`npm run test:e2e`) against a
-real Postgres service container, plus a separate job that typechecks `apps/mobile` against the shared packages.
+typecheck, unit tests, builds, then migrate + seed + the black-box and RLS suites (`npm run test:e2e`, 110 + 18
+checks, each suite printing its own count) against a real Postgres service container, plus a separate job that
+typechecks `apps/mobile` against the shared packages and resolves its Expo config.
 
 The black-box suite covers login for all 6 roles, scope-aware sync pull, RBAC on push, idempotent replay,
 HLC skew rejection, field-level merge, offline-created rows, reassign visibility, server-side status
-propagation, WhatsApp webhook signature checks, refresh-token rotation + reuse detection, RLS (zero rows
-without a tenant), lead stage history (server-written, pull-only, scoped) and E.164 phone normalisation.
+propagation, WhatsApp webhook signature checks, refresh-token rotation + reuse detection, lead stage history
+(server-written, pull-only, scoped), E.164 phone normalisation, per-tenant stages, duplicate detection and
+merge, CSV import and export, team-hierarchy cache invalidation, and a role × endpoint matrix over 20 routes.
+
+The RLS suite is separate because it asks a different question: it connects as the application's own
+database role and runs queries that deliberately forget `where tenant_id = …`, so a future bug in the
+API still cannot read another tenant's rows.
 
 **Not run in CI:** the Tauri desktop build (needs Rust), the Expo app on a device or simulator,
 real WhatsApp and LLM calls (need credentials), browser UI walkthrough.

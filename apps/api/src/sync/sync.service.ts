@@ -1,13 +1,14 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import {
-  SYNC_ENTITIES, SYNC_PROTOCOL, applyPatchLww, camelToSnake, canOnRow, isReadOnlyEntity, parseHlc, uuidv7, visibleOwnerIds,
+  SYNC_ENTITIES, SYNC_PROTOCOL, applyPatchLww, camelToSnake, can, canOnRow, isReadOnlyEntity, parseHlc, uuidv7, visibleOwnerIds,
   type Actor, type Mutation, type Resource, type MutationResult, type Permission, type PulledChange, type PullResponse,
   type PushResponse, type SyncRow,
 } from '@simplecrm/shared';
 import { DbService } from '../db/db.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
-import { normalizePhone, regionOf } from '../common/phone';
+import { normalizePhone } from '../common/phone';
+import { TenantSettingsService } from '../tenant/tenant-settings.service';
 import { logChange, rowToSync, serverClock, serverInsert, serverUpdate, toCol } from './row-store';
 
 const MAX_CLOCK_SKEW_MS = 24 * 3600 * 1000;
@@ -21,7 +22,7 @@ export class UpgradeRequired extends Error {}
 @Injectable()
 export class SyncService {
   private log = new Logger('sync');
-  constructor(private db: DbService, private wa: WhatsappService) {}
+  constructor(private db: DbService, private wa: WhatsappService, private settings: TenantSettingsService) {}
 
   // ------------------------------------------------------------------ PUSH
   async push(tenantId: string, actor: Actor, req: { protocol: number; deviceId: string; mutations: Mutation[] }): Promise<PushResponse> {
@@ -58,6 +59,16 @@ export class SyncService {
     // insert so a retry gets the same answer instead of "duplicate".
     if (isReadOnlyEntity(m.entity)) return { id: m.id, status: 'rejected', reason: 'forbidden' };
 
+    // Role-level gate, before anything else is looked at. Whether the actor may touch *this row*
+    // depends on who owns it and is checked below; what we can say already is whether the role may
+    // write this kind of row at all. Two reasons to do it here: a caller with no business writing
+    // should not be told whether their payload parses, and a delete of a row this server has never
+    // seen must not come back "applied" to someone who could never have deleted it.
+    const coarse: Permission[] = m.op === 'delete'
+      ? [permFor(def.resource, 'delete')]
+      : [permFor(def.resource, 'create'), permFor(def.resource, 'update')];
+    if (!coarse.some((perm) => can(actor.role, perm))) return { id: m.id, status: 'rejected', reason: 'forbidden' };
+
     // idempotency: a mutation id is applied at most once
     const ins = await c.query(`insert into applied_mutations(id, tenant_id) values($1,$2) on conflict do nothing`, [m.id, tenantId]);
     if (!ins.rowCount) return { id: m.id, status: 'duplicate' };
@@ -71,9 +82,14 @@ export class SyncService {
     if (!parsed.success) return { id: m.id, status: 'rejected', reason: 'invalid' };
     patch = parsed.data as Record<string, unknown>;
 
-    // A14: store one spelling of a phone number, whatever the client typed.
-    if (m.entity === 'leads' && 'phone' in patch) {
-      patch.phone = normalizePhone(patch.phone as string | null, await this.regionFor(c, tenantId)).value;
+    if (m.entity === 'leads') {
+      const settings = await this.settings.forClient(c, tenantId);
+      // A14: store one spelling of a phone number, whatever the client typed.
+      if ('phone' in patch) patch.phone = normalizePhone(patch.phone as string | null, settings.defaultRegion as never).value;
+      // A16: stages are per-tenant data, so this is the only place that knows which are real.
+      if ('stage' in patch && !settings.stages.includes(patch.stage as string)) {
+        return { id: m.id, status: 'rejected', reason: 'invalid' };
+      }
     }
 
     const res = def.resource;
@@ -151,16 +167,6 @@ export class SyncService {
     for (const r of rows.rows) await serverUpdate(c, tenantId, 'leadStageHistory', r.id, { ownerId: newOwner });
   }
 
-  /** Tenant settings change rarely; a short cache keeps a phone edit from costing an extra query. */
-  private regionCache = new Map<string, { region: ReturnType<typeof regionOf>; at: number }>();
-  private async regionFor(c: PoolClient, tenantId: string) {
-    const hit = this.regionCache.get(tenantId);
-    if (hit && Date.now() - hit.at < 60_000) return hit.region;
-    const row = (await c.query(`select settings from tenants where id = $1`, [tenantId])).rows[0];
-    const region = regionOf(row?.settings);
-    this.regionCache.set(tenantId, { region, at: Date.now() });
-    return region;
-  }
 
   // ------------------------------------------------------------------ PULL
   /**

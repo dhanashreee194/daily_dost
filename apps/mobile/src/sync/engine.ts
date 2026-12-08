@@ -4,6 +4,9 @@ import { HttpTransport, SyncEngine, type SyncStatus } from '@simplecrm/sync';
 import { BASE, accessTokenOf, type Sess } from '../app/session';
 import { SqliteAdapter } from './sqlite-adapter';
 
+/** The entities the mobile screens read. Pulled rows for anything else stay in SQLite, unread. */
+const TRACKED = ['leads', 'tasks', 'notes', 'messages'] as const;
+
 /**
  * M3 (mobile) · One engine per signed-in user, with the local SQLite store behind it.
  * Features never construct a SyncEngine; they call this hook and the helpers it returns.
@@ -21,6 +24,8 @@ export function useSyncEngine(sess: Sess) {
     setRows((prev) => ({ ...prev, [entity]: all.filter((r) => !r.deletedAt) }));
   }, []);
 
+  const reloadAll = useCallback(async () => { for (const e of TRACKED) await reload(e); }, [reload]);
+
   useEffect(() => {
     let live = true;
     (async () => {
@@ -31,14 +36,14 @@ export function useSyncEngine(sess: Sess) {
       const transport = new HttpTransport(BASE, async () => accessTokenOf(sessRef.current));
       engine.current = new SyncEngine(adapter, transport, `mobile-${sess.user.id}`, {
         onStatus: (s, p) => setStatus({ s, p }),
-        onChange: () => void reload('leads'),
+        onChange: () => void reloadAll(),
       });
-      await reload('leads');
+      await reloadAll();
       setReady(true);
       void engine.current.sync().catch(() => undefined);
     })();
     return () => { live = false; };
-  }, [sess.user.id, sess.user.tenantId, reload]);
+  }, [sess.user.id, sess.user.tenantId, reloadAll]);
 
   return {
     ready,

@@ -1,7 +1,14 @@
 import { z } from 'zod';
 import type { Resource } from './rbac';
 
+/**
+ * The stage list a new tenant starts with. A16: stages are per-tenant data now, so this is a
+ * default and an offline fallback — never a validation rule. Use the tenant's settings
+ * (`resolveTenantSettings`, `openStages`) anywhere a real stage list is needed.
+ */
 export const DEFAULT_STAGES = ['New', 'Talking', 'Interested', 'Proposal', 'Negotiation', 'Won', 'Lost'] as const;
+
+/** @deprecated A16 — use `openStages(settings)`. Kept so older clients keep compiling. */
 export const OPEN_STAGES = DEFAULT_STAGES.filter((s) => s !== 'Won' && s !== 'Lost');
 export const TEMPERATURES = ['Hot', 'Warm', 'Cold'] as const;
 
@@ -13,7 +20,7 @@ export const leadPatchSchema = z
     email: z.string().email().nullable(),
     interest: z.string().max(300).nullable(),
     source: z.string().max(80).nullable(),
-    stage: z.enum(DEFAULT_STAGES),
+    stage: z.string().trim().min(1).max(40), // membership checked against the tenant's stages, server-side
     temp: z.enum(TEMPERATURES),
     valueMinor: z.number().int().nonnegative(), // paise/cents
     currency: z.string().length(3),

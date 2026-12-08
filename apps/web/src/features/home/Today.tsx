@@ -1,6 +1,7 @@
-import { OPEN_STAGES, leadScore } from '@simplecrm/shared';
+import { leadScore } from '@simplecrm/shared';
 import { useOpenLead } from '../../app/navigation';
 import { useSession } from '../../app/session-context';
+import { useStages } from '../../app/settings-context';
 import type { Lead, Task } from '../../app/types';
 import { useRows } from '../../sync/store';
 import { money, initial } from '../../ui/format';
@@ -11,11 +12,12 @@ const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good 
 /** M5 · Home. Counts are derived locally today; A18 replaces them with server-computed figures. */
 export function Today() {
   const name = useSession().user.name;
+  const { open: openStageNames } = useStages();
   const [, openLead] = useOpenLead();
   const leads = useRows<Lead>('leads');
   const tasks = useRows<Task>('tasks');
 
-  const open = leads.filter((l) => OPEN_STAGES.includes(l.stage as never));
+  const open = leads.filter((l) => openStageNames.includes(l.stage));
   const due = tasks.filter((t) => t.status === 'open' && t.dueAt && new Date(t.dueAt).getTime() <= endOfToday());
   const potential = open.reduce((n, l) => n + (l.valueMinor || 0), 0);
   const hot = open.map((l) => ({ l, s: leadScore(l) })).sort((a, b) => b.s.score - a.s.score).slice(0, 5);
