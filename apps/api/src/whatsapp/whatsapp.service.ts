@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { SYNC_ENTITIES, uuidv7 } from '@simplecrm/shared';
 import { DbService } from '../db/db.service';
 import { decrypt } from '../common/crypto';
+import { e164FromWhatsapp } from '../common/phone';
 import { serverInsert, serverUpdate } from '../sync/row-store';
 import { JobQueue } from './job-queue';
 
@@ -54,13 +55,21 @@ export class WhatsappService {
       const dup = await c.query(`select 1 from messages where wa_message_id = $1`, [m.id]);
       if (dup.rowCount) return;
 
+      // A14: match on the whole number. The old `right(phone, 10)` suffix match put a Delhi
+      // landline and a Mumbai mobile on the same lead, and broke outright outside India.
+      // The digits comparison is the fallback for rows written before the backfill.
+      const e164 = e164FromWhatsapp(from);
       let lead = (await c.query(
-        `select id, owner_id from leads where deleted_at is null and regexp_replace(coalesce(phone,''), '\\D', '', 'g') like '%' || right($1, 10) limit 1`, [from])).rows[0];
+        `select id, owner_id from leads
+          where deleted_at is null
+            and (phone = $1 or regexp_replace(coalesce(phone,''), '\\D', '', 'g') = $2)
+          order by (phone = $1) desc
+          limit 1`, [e164, from])).rows[0];
       if (!lead) {
         const owner = (await c.query(`select id from users where role = 'owner' and status = 'active' order by created_at limit 1`)).rows[0];
         const id = uuidv7();
         await serverInsert(c, tenantId, 'leads', id, {
-          name: profileName ?? `+${from}`, phone: `+${from}`, source: 'WhatsApp', stage: 'New', temp: 'Warm',
+          name: profileName ?? e164 ?? `+${from}`, phone: e164, source: 'WhatsApp', stage: 'New', temp: 'Warm',
           valueMinor: 0, currency: 'INR', tags: [], ownerId: owner.id,
         });
         lead = { id, owner_id: owner.id };

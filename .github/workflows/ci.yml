@@ -1,13 +1,105 @@
+# A1 · The gate. Typecheck and unit tests alone never touched Postgres, so the RBAC, RLS and sync
+# behaviour the product depends on could break without CI noticing. This job runs the black-box
+# suite against a real database and a really-running API, and C12 keeps mobile honest alongside it.
 name: ci
 on: [push, pull_request]
+
+env:
+  NODE_VERSION: '22'
+
 jobs:
-  build:
+  check:
+    name: build · unit · e2e
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: crm
+          POSTGRES_PASSWORD: crm
+          POSTGRES_DB: simplecrm
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U crm -d simplecrm"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      NODE_ENV: test
+      PORT: '3000'
+      DATABASE_URL: postgres://crm_app:crm_app@localhost:5432/simplecrm
+      DATABASE_ADMIN_URL: postgres://crm:crm@localhost:5432/simplecrm
+      JWT_ACCESS_SECRET: ci-access-secret-0123456789
+      JWT_REFRESH_SECRET: ci-refresh-secret-0123456789
+      ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      OFFLINE_SESSION_DAYS: '14'
+      WA_VERIFY_TOKEN: vt
+      WA_APP_SECRET: ci-wa-app-secret
+      AI_PROVIDER: none
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - run: npm ci
+      - name: Module boundaries (B31)
+        run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+      - name: Migrate, seed and normalise phone numbers
+        run: |
+          npm run db:migrate
+          npm run db:seed
+          npm run db:backfill:phones
+
+      - name: Start the API
+        run: |
+          node apps/api/dist/main.js > /tmp/api.log 2>&1 &
+          echo $! > /tmp/api.pid
+          for i in $(seq 1 60); do
+            curl -fsS http://localhost:3000/health >/dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS http://localhost:3000/health || { echo '--- api did not start ---'; cat /tmp/api.log; exit 1; }
+
+      - name: Black-box suite (30 checks)
+        env:
+          API: http://localhost:3000
+          SEED_PASSWORD: Demo@12345
+        run: npm run test:e2e
+
+      - name: Contract is served
+        run: |
+          curl -fsS http://localhost:3000/docs/openapi.json > /tmp/openapi.json
+          node -e "const d=require('/tmp/openapi.json');if(!d.paths||!Object.keys(d.paths).length)process.exit(1);console.log('served',Object.keys(d.paths).length,'paths')"
+
+      - name: API log
+        if: always()
+        run: cat /tmp/api.log || true
+
+      - name: Stop the API
+        if: always()
+        run: kill "$(cat /tmp/api.pid)" 2>/dev/null || true
+
+  mobile:
+    # C12 · apps/mobile is deliberately outside the npm workspace, so it needs its own install.
+    # Without this job a breaking change to @simplecrm/shared ships green and breaks Metro later.
+    name: mobile typecheck
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/mobile/package-lock.json
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
+      - name: Install mobile dependencies
+        run: npm ci --prefix apps/mobile || npm install --prefix apps/mobile
+      - name: Typecheck mobile against the shared packages
+        run: npm run typecheck --prefix apps/mobile

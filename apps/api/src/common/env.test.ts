@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { envSchema, loadEnv } from './env';
+
+const base = {
+  DATABASE_URL: 'postgres://u:p@localhost:5432/db',
+  JWT_ACCESS_SECRET: 'x'.repeat(32),
+  JWT_REFRESH_SECRET: 'y'.repeat(32),
+  ENCRYPTION_KEY: 'a'.repeat(64),
+  AI_PROVIDER: 'none',
+};
+
+describe('A2 · environment validation', () => {
+  it('accepts a complete environment and applies defaults', () => {
+    const env = loadEnv(base as NodeJS.ProcessEnv);
+    expect(env.PORT).toBe(3000);
+    expect(env.WA_GRAPH_VERSION).toBe('v21.0');
+    expect(env.OFFLINE_SESSION_DAYS).toBe(14);
+  });
+
+  it('names every missing or malformed variable at once', () => {
+    const bad = { ...base, ENCRYPTION_KEY: 'too-short', DATABASE_URL: undefined } as unknown as NodeJS.ProcessEnv;
+    expect(() => loadEnv(bad)).toThrow(/ENCRYPTION_KEY/);
+    expect(() => loadEnv(bad)).toThrow(/DATABASE_URL/);
+  });
+
+  it('requires an API key when the AI provider is anthropic', () => {
+    expect(() => loadEnv({ ...base, AI_PROVIDER: 'anthropic' } as NodeJS.ProcessEnv)).toThrow(/ANTHROPIC_API_KEY/);
+  });
+
+  it('refuses example secrets and missing WhatsApp config in production', () => {
+    const prod = { ...base, NODE_ENV: 'production', JWT_ACCESS_SECRET: 'change-me-access-0000' } as NodeJS.ProcessEnv;
+    expect(() => loadEnv(prod)).toThrow(/JWT_ACCESS_SECRET/);
+    expect(() => loadEnv(prod)).toThrow(/WA_APP_SECRET/);
+  });
+
+  it('knows about every variable the source actually reads', () => {
+    const known = new Set(Object.keys(envSchema._def.schema.shape));
+    const files: string[] = [];
+    const walk = (d: string) => readdirSync(d).forEach((n) => {
+      const p = join(d, n);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (p.endsWith('.ts') && !p.endsWith('.test.ts')) files.push(p);
+    });
+    walk(join(__dirname, '..'));
+    const used = new Set<string>();
+    for (const f of files)
+      for (const m of readFileSync(f, 'utf8').matchAll(/process\.env(?:\.([A-Z0-9_]+)|\[['"]([A-Z0-9_]+)['"]\])/g))
+        used.add((m[1] ?? m[2])!);
+    const missing = [...used].filter((k) => !known.has(k));
+    expect(missing, `add these to envSchema: ${missing.join(', ')}`).toEqual([]);
+  });
+});

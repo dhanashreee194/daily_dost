@@ -16,10 +16,10 @@ async function main() {
 
   await c.query('begin');
   const t = (await c.query(
-    `insert into tenants(slug,name,settings) values('demo','Demo Traders','{"aiEnabled":true,"aiMonthlyQuota":500,"offlineSessionDays":14}')
+    `insert into tenants(slug,name,settings) values('demo','Demo Traders','{"aiEnabled":true,"aiMonthlyQuota":500,"offlineSessionDays":14,"defaultRegion":"IN"}')
      on conflict (slug) do update set name = excluded.name returning id`)).rows[0];
   await c.query(`select set_config('app.tenant_id', $1, true)`, [t.id]);
-  await c.query('delete from change_log'); await c.query('delete from leads'); await c.query('delete from tasks');
+  await c.query('delete from change_log'); await c.query('delete from lead_stage_history'); await c.query('delete from leads'); await c.query('delete from tasks');
 
   const mk = async (email: string, name: string, role: string, manager?: string) =>
     (await c.query(
@@ -50,6 +50,15 @@ async function main() {
       [id, t.id, name, company, phone, interest, stage, temp, value, 'INR', next, ownerId,
         clocks({ name, company, phone, interest, stage, temp, valueMinor: 0, currency: 0, nextAction: 0, ownerId: 0, tags: 0, waOptIn: 0 })]);
     await c.query(`insert into change_log(tenant_id,entity,row_id,owner_before,owner_after) values($1,'leads',$2,null,$3)`, [t.id, id, row.owner_id]);
+
+    // A12: a seeded lead starts somewhere too, so give it the same opening history row the API
+    // would have written. Without this, demo leads look like they were never moved.
+    const hid = uuidv7();
+    await c.query(
+      `insert into lead_stage_history(id,tenant_id,lead_id,from_stage,to_stage,actor_id,owner_id,field_clocks)
+       values($1,$2,$3,null,$4,null,$5,$6)`,
+      [hid, t.id, id, stage, row.owner_id, clocks({ leadId: 0, fromStage: 0, toStage: 0, actorId: 0, at: 0, ownerId: 0 })]);
+    await c.query(`insert into change_log(tenant_id,entity,row_id,owner_before,owner_after) values($1,'leadStageHistory',$2,null,$3)`, [t.id, hid, row.owner_id]);
     await c.query(
       `insert into tasks(id,tenant_id,title,due_at,assignee_id,lead_id,field_clocks) values($1,$2,$3,now() + interval '4 hours',$4,$5,$6)`,
       [uuidv7(), t.id, next, ownerId, id, clocks({ title: 0, dueAt: 0, assigneeId: 0, leadId: 0 })]);

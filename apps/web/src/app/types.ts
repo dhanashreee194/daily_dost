@@ -1,3 +1,7 @@
+/**
+ * Client-side row shapes. These mirror `packages/shared` entities and are owned by app/ because
+ * every feature needs them. When A3 publishes OpenAPI, generate these instead of hand-writing them.
+ */
 import type { SyncRow } from '@simplecrm/shared';
 
 export type Lead = SyncRow & {
@@ -8,6 +12,3 @@ export type Lead = SyncRow & {
 export type Task = SyncRow & { title: string; dueAt?: string | null; status: 'open' | 'done'; assigneeId: string; leadId?: string | null };
 export type Note = SyncRow & { leadId: string; body: string; kind: string; authorId: string };
 export type Message = SyncRow & { leadId: string; body: string; direction: 'in' | 'out'; status: string; createdAt?: string; error?: string };
-
-export const money = (minor: number, cur = 'INR') =>
-  new Intl.NumberFormat('en-IN', { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format((minor || 0) / 100);

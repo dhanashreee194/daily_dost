@@ -32,30 +32,39 @@ cp .env.example .env            # set secrets
 npm install
 npm run db:up                   # postgres, redis, minio
 npm run db:migrate && npm run db:seed
+npm run db:backfill:phones      # normalises existing phones to E.164 (idempotent)
 npm run build                   # builds shared/sync first
 npm run dev                     # api :3000 + web :5173
 ```
+The API validates its environment at boot and names anything missing or malformed, so a bad `.env`
+fails immediately instead of at the first request. The API contract is served at
+http://localhost:3000/docs (`/docs/openapi.json`, `/docs/openapi.yaml`) and lives in `docs/openapi.yaml`.
 Sign in at http://localhost:5173 with workspace `demo`; the seeded users (one per role) and their password are printed by `npm run db:seed` (`apps/api/src/db/seed.ts`). Change them outside local dev.
 
 Desktop: install Rust, then `npm run desktop:dev` (see apps/desktop/README.md).
 Mobile: `cd apps/mobile && npm install && npx expo start` (Android emulator: `EXPO_PUBLIC_API_URL=http://10.0.2.2:3000`).
 
-Smoke test (needs API running + seeded DB): `API=http://localhost:3000 node apps/api/test/e2e-smoke.mjs`
+Smoke test (needs API running + seeded DB): `npm run test:e2e`
+Module boundaries (who may import what, see `docs/06-task-split-3-devs.md` §10.6): `npm run lint`
 
 ## What is verified vs. not
-Verified in this repo: shared/sync/api unit tests, TypeScript builds for shared/sync/api/web, and a 30-check
-black-box test (`e2e-smoke.mjs`) against real Postgres 17 covering: login for all 6 roles, scope-aware sync pull,
-RBAC on push, idempotent replay, HLC skew rejection, field-level merge, offline-created rows, reassign visibility,
-server-side status propagation, WhatsApp webhook signature checks, refresh-token rotation + reuse detection,
-and RLS (zero rows without a tenant).
+**CI runs all of this on every push and pull request** (`.github/workflows/ci.yml`): module-boundary check,
+typecheck, unit tests, builds, then migrate + seed + a 40-check black-box suite (`npm run test:e2e`) against a
+real Postgres service container, plus a separate job that typechecks `apps/mobile` against the shared packages.
 
-**Not run here:** the Tauri desktop build (needs Rust), the Expo mobile app (typecheck/run not performed),
+The black-box suite covers login for all 6 roles, scope-aware sync pull, RBAC on push, idempotent replay,
+HLC skew rejection, field-level merge, offline-created rows, reassign visibility, server-side status
+propagation, WhatsApp webhook signature checks, refresh-token rotation + reuse detection, RLS (zero rows
+without a tenant), lead stage history (server-written, pull-only, scoped) and E.164 phone normalisation.
+
+**Not run in CI:** the Tauri desktop build (needs Rust), the Expo app on a device or simulator,
 real WhatsApp and LLM calls (need credentials), browser UI walkthrough.
 
 ## Known simplifications (tracked in the plan)
 - Notes/messages are scoped by author/sender, not by the parent lead's visibility (fix in M4/M8).
 - Job queue is in-process with retry; swap for BullMQ/Redis in M8 (interface unchanged).
-- Phone numbers are not normalised to E.164 yet; WhatsApp lead matching uses the last 10 digits.
+- ~~Phone numbers are not normalised to E.164~~ — done: stored E.164 using the tenant's `defaultRegion`,
+  WhatsApp matches on the whole number, and `npm run db:backfill:phones` normalises existing rows.
 - Web stores the session in `localStorage`; desktop/mobile should use OS keychain/SecureStore (mobile does).
 - Mobile does not yet refresh tokens or use SQLCipher; desktop updater/notifications/signing are M7.
 - No pagination UI, custom roles, contacts/companies, quotes, email, campaigns CRUD, billing (see SRS priorities S/C).
