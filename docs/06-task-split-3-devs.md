@@ -470,6 +470,8 @@ Estimate 2 d (Dev 2, S1) — 1 d web, 0.5 d mobile, 0.5 d the lint rule and CODE
 
 # 11 · Status
 
+For the running state of the branches, how to run and check everything, and who picks up what next, see [07-handover.md](07-handover.md).
+
 ## S1 — `s1/foundation` (PR #1)
 
 | Task | Owner | What landed |
@@ -495,7 +497,7 @@ Estimate 2 d (Dev 2, S1) — 1 d web, 0.5 d mobile, 0.5 d the lint rule and CODE
 | Task | Owner | What landed |
 |---|---|---|
 | **A16** | Dev 3 | Tenant settings are a contract, not an enum: `packages/shared/src/tenant-settings.ts` (stages, won/lost, sources, tags, lost reasons, currency, timezone, dialling region, working hours, AI quota) with `resolveTenantSettings` — a corrupt field falls back on its own instead of discarding the workspace — and `validateSettingsPatch`. `GET/PATCH /v1/tenant/settings`, 30 s per-process cache, audited writes. A stage is now checked against the tenant's list on every push, so `"Site visit"` works with no deploy; removing a stage that still has leads is refused and the refusal names it. `OPEN_STAGES` and `DEFAULT_STAGES` are deprecated; web and mobile render the workspace's own stages, with the last known copy cached for a cold offline start. |
-| **A13** | Dev 3 | `POST /v1/leads/dedupe-check` — exact phone (E.164), case-insensitive email, and name+company together. A candidate the actor may not read is still reported, with its details masked, so two reps cannot silently duplicate each other's work. `POST /v1/leads/{id}/merge` fills only the target's empty fields, unions tags, moves notes, messages, tasks and stage history, tombstones the duplicate and writes an audit row. The web lead form shows the warning while the rep types (B28, brought forward because A13 made it cheap). |
+| **A13** | Dev 3 | `POST /v1/leads/dedupe-check` — exact phone (E.164), case-insensitive email, and name+company together. A candidate the actor may not read is still reported, with its details masked, so two reps cannot silently duplicate each other's work. `POST /v1/leads/{id}/merge` fills only the target's empty fields, unions tags, moves notes, messages, tasks and stage history, tombstones the duplicate and writes an audit row. The web lead form shows the warning while the rep types (part of B6, brought forward because A13 made it cheap; the rest of B6 is still open). |
 | **A15** | Dev 3 | RFC 4180 CSV in `apps/api/src/common/csv.ts` (5 unit tests). `POST /v1/leads/import` is a **dry run by default**: a per-row report of create / skip / error, duplicates inside the file and already in the workspace, phones normalised, stages checked against the workspace, 5000-row cap. `GET /v1/leads/export` is permission-gated by `export:read` scope and always audited. |
 | **A7** | Dev 1 | The recursive team-hierarchy query moved out of the request path into `TeamsService` with a 30 s TTL cache, invalidated when a user is created — a manager sees a new report's leads immediately, not a cache lifetime later. |
 | **A29** | Dev 1 | Two new suites. A **role × endpoint matrix**: 20 routes × 5 roles, written out by hand so a change to `PERMISSIONS` has to be made twice, on purpose, and printed as a table in the CI log. An **RLS suite** (`npm run test:rls`) that connects as `crm_app` and runs deliberately buggy queries — no `where tenant_id` anywhere — proving Postgres holds the line: cross-tenant reads, updates, deletes, tenant reassignment and smuggled inserts all come back empty or rejected, and a transaction with no `app.tenant_id` sees nothing at all. |
