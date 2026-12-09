@@ -140,6 +140,29 @@ components:
             email: { type: string, format: email }
             role: { type: string, enum: [owner, manager, sales_exec, marketing, viewer] }
             tenantId: { type: string, format: uuid }
+    UpgradeRequired:
+      type: object
+      description: |
+        A19 · Returned by push and pull when the client speaks a sync protocol the server no longer
+        accepts. It names the numbers so the client can say *which* version it needs, and so a
+        support call does not turn on guesswork.
+      required: [error, yours, current, minimum, message]
+      properties:
+        error: { type: string, enum: [upgrade_required] }
+        yours: { type: integer, description: The protocol the client sent. }
+        current: { type: integer, description: The protocol this server speaks. }
+        minimum: { type: integer, description: The oldest protocol this server still accepts. }
+        message: { type: string }
+    Page:
+      type: object
+      description: |
+        A30 · One keyset page. Pass `nextCursor` back as `cursor` until it is null; there is no page
+        number, because rows move while a long list is being read.
+      required: [items, nextCursor, hasMore]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SyncRow' } }
+        nextCursor: { type: string, nullable: true, description: Opaque; the sort value and id of the last row. }
+        hasMore: { type: boolean }
   responses:
     Unauthorized:
       description: Missing, expired or invalid access token.
@@ -150,6 +173,9 @@ components:
     ValidationFailed:
       description: Request body or query failed schema validation.
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    UpgradeRequired:
+      description: This build speaks a sync protocol the server no longer accepts.
+      content: { application/json: { schema: { $ref: '#/components/schemas/UpgradeRequired' } } }
 
 security:
   - bearer: []
@@ -262,7 +288,7 @@ paths:
                 properties: { results: { type: array, items: { $ref: '#/components/schemas/MutationResult' } } }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '426': { description: Client protocol too old; upgrade required., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
   /v1/sync/pull:
     get:
       tags: [sync]
@@ -271,6 +297,13 @@ paths:
       parameters:
         - { name: cursor, in: query, schema: { type: integer, default: 0 } }
         - { name: limit, in: query, schema: { type: integer, default: 500, maximum: 1000 } }
+        - name: protocol
+          in: query
+          required: false
+          description: |
+            A19 · The sync protocol this build speaks. Omitted, the server assumes the current one;
+            sent and too old, the call is refused with 426 rather than handed rows it cannot merge.
+          schema: { type: integer }
       responses:
         '200':
           description: Ordered change list plus the next cursor.
@@ -278,8 +311,17 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [changes, nextCursor, hasMore]
                 properties:
-                  cursor: { type: integer }
+                  nextCursor: { type: integer }
+                  hasMore: { type: boolean }
+                  protocol: { type: integer, description: The protocol the server answered with. }
+                  serverTime: { type: string, format: date-time }
+                  wipe:
+                    type: boolean
+                    description: |
+                      A9 · This account has been deactivated with a remote wipe. The client must drop
+                      its local database and sign out; no changes are sent alongside it.
                   changes:
                     type: array
                     items:
@@ -287,19 +329,47 @@ paths:
                       properties:
                         entity: { type: string }
                         deleted: { type: boolean }
+                        reason:
+                          type: string
+                          enum: [delete, scope]
+                          description: |
+                            `scope` means the row still exists but has left this actor's visibility —
+                            for a note or a message, because the lead it hangs off was reassigned (A8).
                         row: { $ref: '#/components/schemas/SyncRow' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
 
   /v1/records/{entity}:
     parameters:
       - { name: entity, in: path, required: true, schema: { type: string, enum: [leads, tasks, notes, messages] } }
     get:
       tags: [records]
-      summary: List rows of an entity, scoped to the actor.
+      summary: List rows of an entity, scoped to the actor, as a keyset page.
+      description: |
+        A30 · Filter, sort and search over an allow-list: only the columns named below are ever
+        filtered or sorted on, and any other query key is ignored rather than reaching SQL. Equality
+        filters are passed as plain query keys — `?stage=Proposal`, `?leadId=<uuid>`.
+
+        Notes and messages are scoped by the lead they hang off, not by who wrote or sent them (A8).
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 200 } }
+        - { name: cursor, in: query, schema: { type: string }, description: The previous page's nextCursor. }
+        - name: sort
+          in: query
+          description: |
+            leads: updatedAt, createdAt, name, valueMinor, stage · tasks: updatedAt, createdAt,
+            dueAt, priority · notes and messages: updatedAt, createdAt. Anything else falls back
+            to updatedAt.
+          schema: { type: string, default: updatedAt }
+        - { name: dir, in: query, schema: { type: string, enum: [asc, desc], default: desc } }
+        - { name: q, in: query, description: 'Substring match on one column: lead name, task title, note or message body.', schema: { type: string } }
+        - { name: ownerId, in: query, schema: { type: string, format: uuid } }
+        - { name: updatedSince, in: query, schema: { type: string, format: date-time } }
       responses:
-        '200': { description: Rows., content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/SyncRow' } } } } }
+        '200': { description: One page of rows., content: { application/json: { schema: { $ref: '#/components/schemas/Page' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: 'Unknown entity, or the actor has no read permission on it — the two are deliberately indistinguishable.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     post:
       tags: [records]
       summary: Create a row.

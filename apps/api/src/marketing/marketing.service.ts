@@ -68,16 +68,16 @@ Allowed fields: ${SEGMENT_FIELDS.join(', ')}. Allowed ops: ${SEGMENT_OPS.join(',
 Stages: New, Talking, Interested, Proposal, Negotiation, Won, Lost. temp: Hot, Warm, Cold. valueMinor is in paise.
 JSON shape: {"match":"all"|"any","conditions":[{"field":"...","op":"...","value":"..."|number|["..."]}]}`;
     const segment = this.parseJson(await this.run(tenantId, actor, 'segment', system, `<lead_data>${redact(description)}</lead_data>`, 400), segmentSchema);
-    const leads = await this.db.tx(tenantId, (c) => this.sync.listVisible(c, 'leads', actor, { limit: 5000, offset: 0 }));
-    const count = (leads ?? []).filter((l) => matchesSegment(segment, l as unknown as Record<string, unknown>)).length;
+    const leads = await this.db.tx(tenantId, (c) => this.sync.listVisible(c, 'leads', actor, { limit: 5000 }));
+    const count = (leads?.items ?? []).filter((l) => matchesSegment(segment, l as unknown as Record<string, unknown>)).length;
     return { segment, count };
   }
 
   /** Summary + reply drafts for a WhatsApp thread. Never auto-sent. */
   async suggestReplies(tenantId: string, actor: Actor, leadId: string) {
     const msgs = await this.db.tx(tenantId, async (c) => {
-      const leads = await this.sync.listVisible(c, 'leads', actor, { limit: 5000, offset: 0 });
-      if (!leads?.some((l) => l.id === leadId)) throw new ForbiddenException();
+      const leads = await this.sync.listVisible(c, 'leads', actor, { limit: 5000 });
+      if (!leads?.items.some((l) => l.id === leadId)) throw new ForbiddenException();
       return (await c.query(`select direction, body from messages where lead_id = $1 and deleted_at is null order by created_at desc limit 12`, [leadId])).rows.reverse();
     });
     const transcript = msgs.map((m) => `${m.direction === 'in' ? 'CUSTOMER' : 'AGENT'}: ${redact(m.body)}`).join('\n');

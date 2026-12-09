@@ -1,4 +1,4 @@
-import type { PullResponse, PushRequest, PushResponse } from '@simplecrm/shared';
+import { SYNC_PROTOCOL, type PullResponse, type PushRequest, type PushResponse, type UpgradeRequiredBody } from '@simplecrm/shared';
 import type { Transport } from './engine';
 
 /** fetch-based transport. `getToken` should refresh the access token when needed. */
@@ -10,10 +10,17 @@ export class HttpTransport implements Transport {
       ...init,
       headers: { 'content-type': 'application/json', authorization: `Bearer ${await this.getToken()}`, ...(init?.headers ?? {}) },
     });
-    if (res.status === 426) throw Object.assign(new Error('App update required'), { code: 'UPGRADE' });
+    if (res.status === 426) {
+      // A19: the server says which versions it still speaks, so the app can tell the user what
+      // to do instead of looping on a sync that will never succeed.
+      const body = (await res.json().catch(() => null)) as UpgradeRequiredBody | null;
+      throw Object.assign(new Error(body?.message ?? 'App update required'), { code: 'UPGRADE', protocol: body });
+    }
     if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { code: 'HTTP', status: res.status });
     return res.json() as Promise<T>;
   }
   push(req: PushRequest) { return this.call<PushResponse>('/v1/sync/push', { method: 'POST', body: JSON.stringify(req) }); }
-  pull(cursor: number, limit: number) { return this.call<PullResponse>(`/v1/sync/pull?cursor=${cursor}&limit=${limit}`); }
+  pull(cursor: number, limit: number) {
+    return this.call<PullResponse>(`/v1/sync/pull?cursor=${cursor}&limit=${limit}&protocol=${SYNC_PROTOCOL}`);
+  }
 }

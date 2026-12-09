@@ -49,6 +49,8 @@ followed by the RLS suite. It is not idempotent: reset the database between runs
 Row Level Security on its own (needs only `DATABASE_URL`): `npm run test:rls`
 Module boundaries (who may import what, see `docs/06-task-split-3-devs.md` §10.6): `npm run lint`
 
+Handover — branch state, per-developer assignments and full run instructions: [docs/07-handover.md](docs/07-handover.md).
+
 ## What is verified vs. not
 **CI runs all of this on every push and pull request** (`.github/workflows/ci.yml`): module-boundary check,
 typecheck, unit tests, builds, then migrate + seed + the black-box and RLS suites (`npm run test:e2e`, 110 + 18

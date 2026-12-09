@@ -24,11 +24,26 @@ export class SyncController {
   async push(@Ctx() ctx: RequestCtx, @Body() body: unknown) {
     const req = pushSchema.parse(body);
     try { return await this.sync.push(ctx.tenantId, ctx.actor, req); }
-    catch (e) { if (e instanceof UpgradeRequired) throw new HttpException('client upgrade required', 426); throw e; }
+    catch (e) { throw asHttp(e); }
   }
 
+  /**
+   * A19 · `protocol` is optional so an older build keeps working until MIN_SYNC_PROTOCOL moves;
+   * once it does, that build is told to upgrade here rather than being handed rows it cannot merge.
+   */
   @Get('pull')
-  pull(@Ctx() ctx: RequestCtx, @Query('cursor') cursor = '0', @Query('limit') limit = '500') {
-    return this.sync.pull(ctx.tenantId, ctx.actor, Number(cursor) || 0, Number(limit) || 500);
+  async pull(
+    @Ctx() ctx: RequestCtx,
+    @Query('cursor') cursor = '0',
+    @Query('limit') limit = '500',
+    @Query('protocol') protocol?: string,
+  ) {
+    try {
+      return await this.sync.pull(ctx.tenantId, ctx.actor, Number(cursor) || 0, Number(limit) || 500,
+        protocol === undefined ? undefined : Number(protocol));
+    } catch (e) { throw asHttp(e); }
   }
 }
+
+/** 426 carries the numbers, so a client can say *which* version it needs rather than "update". */
+const asHttp = (e: unknown) => (e instanceof UpgradeRequired ? new HttpException(e.body, 426) : e);

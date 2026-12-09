@@ -22,6 +22,25 @@ export const workingHoursSchema = z.object({
   end: time,
 });
 
+/**
+ * C18 · Who a lead that arrives on its own belongs to.
+ *
+ * `owner` keeps today's behaviour (the workspace owner picks it up). `round_robin` deals the
+ * pool out in order. `by_source` looks the source up in `bySource` and falls back to the pool.
+ * The pool is a list of user ids; a user who leaves is skipped rather than blocking the rota.
+ */
+export const assignmentSchema = z.object({
+  mode: z.enum(['owner', 'round_robin', 'by_source']),
+  /** user ids, in rota order; empty means "the workspace owner" */
+  pool: z.array(z.string().uuid()).max(100),
+  /** source name -> user id */
+  bySource: z.record(z.string().uuid()),
+  /** An inbound message from a number nobody knows: make a lead, or only log it. */
+  unknownNumber: z.enum(['create_lead', 'ignore']),
+});
+
+export type Assignment = z.infer<typeof assignmentSchema>;
+
 export const tenantSettingsSchema = z.object({
   stages: z.array(name).min(2).max(20),
   /** Must both be members of `stages`; they define what "open" means for Today and reports. */
@@ -35,6 +54,9 @@ export const tenantSettingsSchema = z.object({
   /** ISO 3166-1 alpha-2, used to parse phone numbers typed without a country code (A14). */
   defaultRegion: z.string().regex(/^[A-Z]{2}$/),
   workingHours: workingHoursSchema,
+  assignment: assignmentSchema,
+  /** C16 · A contact who opted out never receives these again, whatever the template says. */
+  marketingBlockedOnOptOut: z.boolean(),
   aiEnabled: z.boolean(),
   aiMonthlyQuota: z.number().int().min(0).max(100_000),
   offlineSessionDays: z.number().int().min(1).max(90),
@@ -53,6 +75,8 @@ export const DEFAULT_TENANT_SETTINGS: TenantSettings = {
   timezone: 'Asia/Kolkata',
   defaultRegion: 'IN',
   workingHours: { days: [1, 2, 3, 4, 5, 6], start: '09:30', end: '18:30' },
+  assignment: { mode: 'owner', pool: [], bySource: {}, unknownNumber: 'create_lead' },
+  marketingBlockedOnOptOut: true,
   aiEnabled: true,
   aiMonthlyQuota: 500,
   offlineSessionDays: 14,
@@ -113,5 +137,15 @@ export function validateSettingsPatch(current: TenantSettings, patch: Partial<Te
   for (const stage of new Set(stagesInUse))
     if (!next.stages.includes(stage))
       problems.push({ path: 'stages', message: `"${stage}" still has leads in it — move them first, or keep the stage` });
+
+  // C18 · A rota nobody is in, or a source rule pointing at nobody, silently sends every new
+  // lead to the workspace owner. Say so at the point of configuring it instead.
+  if (next.assignment.mode === 'round_robin' && next.assignment.pool.length === 0)
+    problems.push({ path: 'assignment.pool', message: 'round-robin needs at least one person in the pool' });
+  if (next.assignment.mode === 'by_source' && Object.keys(next.assignment.bySource).length === 0)
+    problems.push({ path: 'assignment.bySource', message: 'by-source assignment needs at least one source mapped to a person' });
+  for (const source of Object.keys(next.assignment.bySource))
+    if (!next.sources.includes(source))
+      problems.push({ path: 'assignment.bySource', message: `"${source}" is not one of this workspace's sources` });
   return problems;
 }

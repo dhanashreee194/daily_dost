@@ -21,16 +21,20 @@ export interface Transport {
   pull(cursor: number, limit: number): Promise<PullResponse>;
 }
 
-export type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error';
+/** `upgrade` is terminal: syncing stops until the app itself is updated. */
+export type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error' | 'upgrade';
 export interface SyncEvents {
   onStatus?: (s: SyncStatus, pending: number) => void;
   onRejected?: (m: Mutation, reason: string) => void;
   onWipe?: () => void;
   onChange?: (entity: string) => void;
+  /** A19 · This build is too old for the server. Nothing will sync until it is updated. */
+  onUpgradeRequired?: (message: string) => void;
 }
 
 export class SyncEngine {
   private hlc!: Hlc;
+  private upgradeRequired = false;
   private running: Promise<void> | null = null;
   private ready: Promise<void>;
 
@@ -72,6 +76,9 @@ export class SyncEngine {
 
   /** Push outbox then pull until caught up. Safe to call concurrently. */
   sync(): Promise<void> {
+    // A19: once the server has said this build is too old, stop trying. Local edits keep
+    // working and stay in the outbox; they go up after the app is updated.
+    if (this.upgradeRequired) return Promise.resolve();
     if (this.running) return this.running;
     this.running = this.runSync().finally(() => { this.running = null; });
     return this.running;
@@ -89,7 +96,16 @@ export class SyncEngine {
       await this.pull();
       await this.emit('idle');
     } catch (e) {
-      const offline = e instanceof TypeError || (e as { code?: string })?.code === 'OFFLINE';
+      const code = (e as { code?: string })?.code;
+      if (code === 'UPGRADE') {
+        // Do not retry: every later attempt would fail the same way, and the outbox is safer
+        // on disk than merged by a server that reads this build's shapes differently.
+        this.upgradeRequired = true;
+        await this.emit('upgrade');
+        this.events.onUpgradeRequired?.((e as Error).message);
+        return;
+      }
+      const offline = e instanceof TypeError || code === 'OFFLINE';
       await this.emit(offline ? 'offline' : 'error');
       throw e;
     }
