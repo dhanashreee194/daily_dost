@@ -118,7 +118,7 @@ tbody tr:hover{{background:var(--surface-2)}}
     <div class="strip">
       <div class="tile"><b>44 d</b><span>delivered — S1, S2, part of S3</span></div>
       <div class="tile"><b>216 d</b><span>remaining across 3 developers</span></div>
-      <div class="tile"><b>#2 · #3</b><span>both green, waiting to merge</span></div>
+      <div class="tile"><b>PR #3</b><span>open and green · #1, #2 merged</span></div>
       <div class="tile"><b>S8</b><span>MVP gate, unchanged</span></div>
     </div>
   </header>

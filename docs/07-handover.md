@@ -29,11 +29,11 @@ the entity schemas, the merge logic. The server enforces them; clients use them 
 
 | Branch | State | Contains | Action needed |
 |---|---|---|---|
-| `main` | merged, CI green | S1 foundation | — |
-| `s2/stages-dedupe-teams` | **PR #2 open, CI green** | S2: A16 A13 A15 A7 A29 C1 C11 | **Review and merge first.** Everything below assumes it is in. |
+| `main` | CI green | S1 foundation + all of S2 | — |
+| `s2/stages-dedupe-teams` | merged (PR #2) | S2: A16 A13 A15 A7 A29 C1 C11 | — |
 | `s3/visibility-pagination-comms` | **PR #3 open, CI green** | S3 part: A8 A19 A30, plus migration `0003` | Finish the rest of S3 on top of it, or merge it as it stands — see §5 |
 
-### 2.2 Delivered and verified (on `main`)
+### 2.2 Delivered in S1 (on `main`)
 
 | Task | What it is |
 |---|---|
@@ -47,7 +47,7 @@ the entity schemas, the merge logic. The server enforces them; clients use them 
 | A12 | `lead_stage_history`, server-written and pull-only, following the lead on reassign |
 | A14 | E.164 phone storage with a per-tenant default region, plus a backfill script |
 
-### 2.3 In review (PR #2, CI green, **not merged**)
+### 2.3 Merged in S2 (PR #2)
 
 | Task | What it is |
 |---|---|
@@ -291,8 +291,8 @@ Owns M14 (done), M1, M4b, M4c, M4d, M8c, M10.
 | B3 | Session hardening: offline countdown, forced re-auth | 2 | S9 | open | |
 | B25 | Desktop app lock (PIN) + encrypted local store key | 2 | S8 | open | |
 | C3 | SQLCipher-encrypted SQLite + key in the keychain | 2 | S3 | open | |
-| B5 B6 B9 B28 | Lead list, lead form, won/lost flow, web performance pass | 12 | S4–S5 | open | B5 needs A30's cursor API — already written on the S3 branch |
-| B7 B8 B10 | Kanban, Lead 360, import wizard | 10 | S6–S8 | open | B7 and B8 need A16's tenant stages (PR #2) |
+| B5 B6 B9 B28 | Lead list, lead form, won/lost flow, web performance pass | 12 | S4–S5 | open | B5 needs A30's cursor API — ready on the S3 branch |
+| B7 B8 B10 | Kanban, Lead 360, import wizard | 10 | S6–S8 | open | B7 and B8 need A16's tenant stages, now on `main` |
 | C4 C9 | Leads on mobile, mobile data performance | 8 | S7–S8 | open | the shell and the lead sheet exist (C1) |
 | B14 C6 | WhatsApp inbox on web and mobile | 9 | S10–S11 | open | needs Dev 3's C19 thread model |
 | B16 C21 C22 C23 C24 C25 | AI screens, next-best-action, scoring, plumbing, evals, fallback | 18 | S9–S13 | blocked | needs an Anthropic key for anything beyond the disabled provider |

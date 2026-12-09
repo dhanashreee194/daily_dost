@@ -98,7 +98,7 @@ tbody tr:hover{background:var(--surface-2)}
     <div class="strip">
       <div class="tile"><b>44 d</b><span>delivered — S1, S2, part of S3</span></div>
       <div class="tile"><b>216 d</b><span>remaining across 3 developers</span></div>
-      <div class="tile"><b>#2 · #3</b><span>both green, waiting to merge</span></div>
+      <div class="tile"><b>PR #3</b><span>open and green · #1, #2 merged</span></div>
       <div class="tile"><b>S8</b><span>MVP gate, unchanged</span></div>
     </div>
   </header>
@@ -108,8 +108,8 @@ tbody tr:hover{background:var(--surface-2)}
 <li><a href="#1-the-product-in-one-paragraph">1 · The product in one paragraph</a></li>
 <li><a href="#2-where-the-work-stands">2 · Where the work stands</a><ul>
 <li><a href="#21-branches">2.1 Branches</a></li>
-<li><a href="#22-delivered-and-verified-on-main">2.2 Delivered and verified (on main)</a></li>
-<li><a href="#23-in-review-pr-2-ci-green-not-merged">2.3 In review (PR #2, CI green, not merged)</a></li>
+<li><a href="#22-delivered-in-s1-on-main">2.2 Delivered in S1 (on main)</a></li>
+<li><a href="#23-merged-in-s2-pr-2">2.3 Merged in S2 (PR #2)</a></li>
 <li><a href="#24-three-of-eight-s3-tasks-pr-3-ci-green">2.4 Three of eight S3 tasks (PR #3, CI green)</a></li>
 <li><a href="#25-budget">2.5 Budget</a></li>
 </ul>
@@ -172,15 +172,15 @@ the entity schemas, the merge logic. The server enforces them; clients use them 
 <tbody>
 <tr>
 <td><code>main</code></td>
-<td>merged, CI green</td>
-<td>S1 foundation</td>
+<td>CI green</td>
+<td>S1 foundation + all of S2</td>
 <td>—</td>
 </tr>
 <tr>
 <td><code>s2/stages-dedupe-teams</code></td>
-<td><strong>PR #2 open, CI green</strong></td>
+<td>merged (PR #2)</td>
 <td>S2: A16 A13 A15 A7 A29 C1 C11</td>
-<td><strong>Review and merge first.</strong> Everything below assumes it is in.</td>
+<td>—</td>
 </tr>
 <tr>
 <td><code>s3/visibility-pagination-comms</code></td>
@@ -190,7 +190,7 @@ the entity schemas, the merge logic. The server enforces them; clients use them 
 </tr>
 </tbody>
 </table>
-<h3 id="22-delivered-and-verified-on-main">2.2 Delivered and verified (on <code>main</code>)</h3>
+<h3 id="22-delivered-in-s1-on-main">2.2 Delivered in S1 (on <code>main</code>)</h3>
 <table>
 <thead>
 <tr>
@@ -237,7 +237,7 @@ the entity schemas, the merge logic. The server enforces them; clients use them 
 </tr>
 </tbody>
 </table>
-<h3 id="23-in-review-pr-2-ci-green-not-merged">2.3 In review (PR #2, CI green, <strong>not merged</strong>)</h3>
+<h3 id="23-merged-in-s2-pr-2">2.3 Merged in S2 (PR #2)</h3>
 <table>
 <thead>
 <tr>
@@ -781,7 +781,7 @@ first. A21 and B4 pair well after it: the sync engine can already reach an <code
 <td>12</td>
 <td>S4–S5</td>
 <td><span class="pill open">open</span></td>
-<td>B5 needs A30's cursor API — already written on the S3 branch</td>
+<td>B5 needs A30's cursor API — ready on the S3 branch</td>
 </tr>
 <tr>
 <td>B7 B8 B10</td>
@@ -789,7 +789,7 @@ first. A21 and B4 pair well after it: the sync engine can already reach an <code
 <td>10</td>
 <td>S6–S8</td>
 <td><span class="pill open">open</span></td>
-<td>B7 and B8 need A16's tenant stages (PR #2)</td>
+<td>B7 and B8 need A16's tenant stages, now on <code>main</code></td>
 </tr>
 <tr>
 <td>C4 C9</td>
