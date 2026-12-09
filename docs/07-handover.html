@@ -98,7 +98,7 @@ tbody tr:hover{background:var(--surface-2)}
     <div class="strip">
       <div class="tile"><b>44 d</b><span>delivered — S1, S2, part of S3</span></div>
       <div class="tile"><b>216 d</b><span>remaining across 3 developers</span></div>
-      <div class="tile"><b>PR #2</b><span>green, waiting to merge</span></div>
+      <div class="tile"><b>#2 · #3</b><span>both green, waiting to merge</span></div>
       <div class="tile"><b>S8</b><span>MVP gate, unchanged</span></div>
     </div>
   </header>
@@ -110,7 +110,7 @@ tbody tr:hover{background:var(--surface-2)}
 <li><a href="#21-branches">2.1 Branches</a></li>
 <li><a href="#22-delivered-and-verified-on-main">2.2 Delivered and verified (on main)</a></li>
 <li><a href="#23-in-review-pr-2-ci-green-not-merged">2.3 In review (PR #2, CI green, not merged)</a></li>
-<li><a href="#24-half-finished-branch-s3visibility-pagination-comms">2.4 Half-finished (branch s3/visibility-pagination-comms)</a></li>
+<li><a href="#24-three-of-eight-s3-tasks-pr-3-ci-green">2.4 Three of eight S3 tasks (PR #3, CI green)</a></li>
 <li><a href="#25-budget">2.5 Budget</a></li>
 </ul>
 </li>
@@ -124,9 +124,9 @@ tbody tr:hover{background:var(--surface-2)}
 </ul>
 </li>
 <li><a href="#4-running-the-checks">4 · Running the checks</a></li>
-<li><a href="#5-handing-over-the-in-flight-branch">5 · Handing over the in-flight branch</a></li>
+<li><a href="#5-the-s3-branch">5 · The S3 branch</a></li>
 <li><a href="#6-remaining-work-by-developer">6 · Remaining work, by developer</a><ul>
-<li><a href="#61-dev-1-platform-sync-release-71-d-remaining">6.1 Dev 1 · Platform, sync &amp; release — 71 d remaining</a></li>
+<li><a href="#61-dev-1-platform-sync-release-64-d-remaining">6.1 Dev 1 · Platform, sync &amp; release — 64 d remaining</a></li>
 <li><a href="#62-dev-2-clients-leads-ai-73-d-remaining">6.2 Dev 2 · Clients, leads &amp; AI — 73 d remaining</a></li>
 <li><a href="#63-dev-3-domain-server-comms-reporting-72-d-remaining">6.3 Dev 3 · Domain server, comms &amp; reporting — 72 d remaining</a></li>
 <li><a href="#64-the-three-next-tickets-spelled-out">6.4 The three "next" tickets, spelled out</a></li>
@@ -140,7 +140,7 @@ tbody tr:hover{background:var(--surface-2)}
 </div>
 </nav>
     <main><h1 id="07-handover-where-the-work-stands-who-takes-what-and-how-to-run-it">07 · Handover — where the work stands, who takes what, and how to run it</h1>
-<p><strong>Written 9 Dec 2026.</strong> Read this with <a href="06-task-split-3-devs.md">06-task-split-3-devs.md</a> open: that document is
+<p><strong>Written 9 Dec 2026, updated the same evening when PR #3 went up.</strong> Read this with <a href="06-task-split-3-devs.md">06-task-split-3-devs.md</a> open: that document is
 the plan of record (§10 is the module cut the team agreed to run), this one is its current state and the
 instructions a new person needs on day one.</p>
 <p>Three sections matter most:</p>
@@ -184,9 +184,9 @@ the entity schemas, the merge logic. The server enforces them; clients use them 
 </tr>
 <tr>
 <td><code>s3/visibility-pagination-comms</code></td>
-<td><strong>local commit, never pushed</strong></td>
+<td><strong>PR #3 open, CI green</strong></td>
 <td>S3 part: A8 A19 A30, plus migration <code>0003</code></td>
-<td>Push, finish, open a PR — see §5</td>
+<td>Finish the rest of S3 on top of it, or merge it as it stands — see §5</td>
 </tr>
 </tbody>
 </table>
@@ -282,11 +282,34 @@ every role; a caller with no write permission learned whether their payload pars
 <p><strong>Correction to §11 of the plan:</strong> the duplicate warning added to the web lead form is part of <strong>B6</strong> (lead form),
 not B28 (web performance pass). B6 is still open for its remaining field work.</p>
 </blockquote>
-<h3 id="24-half-finished-branch-s3visibility-pagination-comms">2.4 Half-finished (branch <code>s3/visibility-pagination-comms</code>)</h3>
-<p>Compiles, 38 unit tests pass, boundaries clean. <strong>Nothing has run against a database</strong>, so migration <code>0003</code> has
-never been applied anywhere. Details and the exact next steps are in §5.</p>
+<h3 id="24-three-of-eight-s3-tasks-pr-3-ci-green">2.4 Three of eight S3 tasks (PR #3, CI green)</h3>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A8</td>
+<td>Notes and messages are visible through the lead they hang off, not their author or sender</td>
+</tr>
+<tr>
+<td>A19</td>
+<td>Protocol floor enforced on pull as well as push, with a 426 that names the versions</td>
+</tr>
+<tr>
+<td>A30</td>
+<td>The records list is a keyset page with allow-listed filter, sort and search</td>
+</tr>
+</tbody>
+</table>
+<p>Migration <code>0003</code> has been applied to a fresh database and the suite passes: <strong>132 black-box checks</strong> (22 of them
+new) and <strong>18 RLS checks</strong>. The remaining five S3 tasks are unstarted — see §5 and §6.</p>
 <h3 id="25-budget">2.5 Budget</h3>
-<p>260 ideal-dev-days planned, <strong>44 delivered</strong> (S1 17 d, S2 20 d, S3 part 7 d), <strong>216 remaining</strong>. At ~7.4 effective
+<p>260 ideal-dev-days planned, <strong>44 delivered</strong> (S1 17 d, S2 20 d, S3 part 7 d), <strong>216 remaining</strong>
+(Dev 1 64, Dev 2 73, Dev 3 72, plus the 7 d of S3 now verified and in review). At ~7.4 effective
 days per developer per sprint that is S3–S13, MVP gate still at S8, provided the external blockers in §7 are
 started now rather than when their sprint arrives.</p>
 <hr />
@@ -502,9 +525,9 @@ the same database fails. Reset first:</p>
 <p>CI does this automatically on every push and pull request: two jobs, <code>build · unit · e2e</code> against a Postgres 16
 service container, and <code>mobile typecheck</code>.</p>
 <hr />
-<h2 id="5-handing-over-the-in-flight-branch">5 · Handing over the in-flight branch</h2>
-<p><code>s3/visibility-pagination-comms</code>, one local commit, <strong>never pushed</strong>. It crosses module lines, which is why it
-should be pushed and merged early rather than sat on.</p>
+<h2 id="5-the-s3-branch">5 · The S3 branch</h2>
+<p><code>s3/visibility-pagination-comms</code> — <a href="https://github.com/dhanashreee194/daily_dost/pull/3">PR #3</a>, CI green. It
+crosses module lines, which is why it should merge early rather than be sat on.</p>
 <p><strong>What is in it</strong></p>
 <ul>
 <li><strong>A8</strong> (Dev 1, M2) — notes and messages are visible through the lead they hang off, not through their author or
@@ -519,19 +542,15 @@ should be pushed and merged early rather than sat on.</p>
   invite/reset token table (Dev 2), the C16 consent store and the C18 round-robin cursor (Dev 3); the assignment
   rules are already part of the tenant-settings contract with validation.</li>
 </ul>
-<p><strong>What is missing before it can merge</strong></p>
-<ol>
-<li>Run migration <code>0003</code> against a real database — it has never been applied. Check the re-log of notes and
-   messages lands the right <code>owner_before</code> / <code>owner_after</code>.</li>
-<li>e2e checks for all three tasks: a manager's note on an exec's lead is visible to that exec; reassigning the
-   lead moves the notes and sends the old owner a scope-delete; a stale <code>protocol</code> gets a 426 on both push and
-   pull; the records list pages through more rows than one page holds without repeating or skipping.</li>
-<li><code>docs/openapi.yaml</code> — the records list response changed shape, and the 426 body is new. The drift test will
-   fail until both are described.</li>
-<li>The web app still calls <code>/v1/records</code> nowhere, but <strong>the e2e suite asserts the old array shape</strong> in its REST
-   section. Update it.</li>
-<li>§11 of the plan doc needs an S3 entry.</li>
-</ol>
+<p><strong>What the paging checks found, and what it cost to fix</strong></p>
+<p>The cursor was built from the JavaScript <code>Date</code> of the last row — milliseconds — while <code>updated_at</code> holds
+microseconds. Each page resumed just before the row it should have resumed after, so every row inside that
+microsecond was skipped: a walk in pages of two returned 12 of 15 leads. The cursor is now the value as Postgres
+prints it, and the suite walks the list two rows at a time and asserts the pages tile it exactly. Seeded rows
+share a timestamp, which is why a 15-row demo workspace caught what a hand test on live data would not have.</p>
+<p><strong>What is left on this branch</strong></p>
+<p>Nothing blocking: it can merge as it stands. The five unstarted S3 tasks (A9, C2, C16, C18, C20) are §6's
+"next" rows and can be built on top of it or after it merges.</p>
 <p><strong>Risk to watch:</strong> A8 changes who can see existing rows. On a real deployment the migration's re-log makes every
 client re-pull affected notes and messages; on a large tenant that is a burst of change-log rows. Worth a look at
 <code>A22</code> (change-log compaction) before this ships to anyone with real volume.</p>
@@ -539,7 +558,7 @@ client re-pull affected notes and messages; on a large tenant that is a burst of
 <h2 id="6-remaining-work-by-developer">6 · Remaining work, by developer</h2>
 <p>Status column: <strong>next</strong> = start here, <strong>open</strong> = not started, <strong>blocked</strong> = waiting on something in §7.
 Days are the plan's ideal-day estimates.</p>
-<h3 id="61-dev-1-platform-sync-release-71-d-remaining">6.1 Dev 1 · Platform, sync &amp; release — 71 d remaining</h3>
+<h3 id="61-dev-1-platform-sync-release-64-d-remaining">6.1 Dev 1 · Platform, sync &amp; release — 64 d remaining</h3>
 <p>Owns M0, M2, M3, M7, M12, M13, M15. The through-line: the sync engine and everything that proves the system is
 safe to run.</p>
 <table>
@@ -556,18 +575,18 @@ safe to run.</p>
 <tbody>
 <tr>
 <td>A8 A19 A30</td>
-<td>finish and land the S3 branch</td>
+<td>~~land the S3 branch~~</td>
 <td>7</td>
 <td>S3</td>
-<td><span class="pill next">next</span></td>
-<td>see §5 — mostly written, nothing verified</td>
+<td>done</td>
+<td>PR #3, verified against a real database (§5)</td>
 </tr>
 <tr>
 <td>A6</td>
 <td>Audit log coverage + <code>GET /v1/admin/audit</code> paged</td>
 <td>2</td>
 <td>S3</td>
-<td><span class="pill open">open</span></td>
+<td><span class="pill next">next</span></td>
 <td>rows are already written by settings, merge, import and export; the read API is missing</td>
 </tr>
 <tr>
@@ -692,8 +711,8 @@ safe to run.</p>
 </tr>
 </tbody>
 </table>
-<p><strong>Start with:</strong> the S3 branch (§5), then A6 — the audit rows exist and nobody can read them, which is the kind of
-gap a customer finds first.</p>
+<p><strong>Start with:</strong> A6 — the audit rows exist and nobody can read them, which is the kind of gap a customer finds
+first. A21 and B4 pair well after it: the sync engine can already reach an <code>upgrade</code> state no client renders.</p>
 <h3 id="62-dev-2-clients-leads-ai-73-d-remaining">6.2 Dev 2 · Clients, leads &amp; AI — 73 d remaining</h3>
 <p>Owns M14 (done), M1, M4b, M4c, M4d, M8c, M10.</p>
 <table>
@@ -1040,7 +1059,8 @@ in <code>0003</code>, and both are two-day tasks that make inbound WhatsApp beha
 <li><strong>CODEOWNERS is inert</strong> — it holds <code>@DEV1-HANDLE</code>-style placeholders and the branch rule is not switched on.</li>
 <li><strong><code>apps/mobile</code> is outside the workspace</strong> — its dependencies install separately; CI has a second job for it.</li>
 <li><strong>No EAS build has ever run.</strong> <code>eas.json</code> is configuration only.</li>
-<li><strong>Migration <code>0003</code> has never been applied</strong> (§5).</li>
+<li><strong>Migration <code>0003</code> changes what existing clients can see</strong> — it re-logs every note and message against its
+   lead's owner, so each client re-pulls them. On a large tenant that is a burst of change-log rows.</li>
 <li><strong>No admin UI for settings</strong> (B18) — stages are changed with a <code>PATCH</code> today.</li>
 <li><strong>AI is disabled by default</strong> (<code>AI_PROVIDER=none</code> returns <code>503 ai_disabled</code>) so CI needs no key.</li>
 <li><strong>Notes and messages change visibility rules</strong> in the S3 branch; anyone testing against an old database must

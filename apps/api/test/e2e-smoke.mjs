@@ -121,7 +121,7 @@ console.log('# phone numbers in E.164 (A14)');
 
 console.log('# REST + auth');
 const rest = await j('/v1/records/leads', { token: users.exec1.accessToken });
-ok(rest.status === 200 && rest.body.every((l) => l.ownerId === users.exec1.user.id), 'REST list is scoped to own leads');
+ok(rest.status === 200 && Array.isArray(rest.body.items) && rest.body.items.every((l) => l.ownerId === users.exec1.user.id), 'REST list is a page, scoped to own leads');
 ok((await j('/v1/admin/users', { token: users.exec1.accessToken })).status === 403, 'exec cannot list users (RBAC)');
 ok((await j('/v1/admin/users', { token: users.owner.accessToken })).status === 200, 'owner can list users');
 ok((await j('/v1/sync/pull')).status === 401, 'no token => 401');
@@ -327,6 +327,90 @@ console.log('# role x endpoint matrix (A29)');
     console.log(`  ${(wrong ? 'FAIL ' : 'PASS ') + label.padEnd(29)}${got.join('')}`);
     if (wrong) { failed++; console.log('       ' + wrong); }
   }
+}
+
+console.log('# notes and messages follow the lead, not their author (A8)');
+{
+  // The manager writes on an exec's lead. The author is the manager; the audience is the lead's owner.
+  const lead = (await j('/v1/records/leads?limit=200', { token: users.exec1.accessToken })).body.items[0];
+  const noteId = randomUUID();
+  let w = await push(users.manager.accessToken, [mut('notes', noteId, { leadId: lead.id, body: 'Manager rang the client', kind: 'call', authorId: users.manager.user.id })]);
+  ok(w.body.results[0].status === 'applied', 'a manager can write a note on a team lead');
+
+  const hasNote = async (u) => (await pull(users[u].accessToken)).changes.some((c) => c.entity === 'notes' && c.row.id === noteId && !c.deleted);
+  ok(await hasNote('exec1'), "the lead's owner receives a note written by someone else");
+  ok(!(await hasNote('exec2')), 'an exec who does not own the lead receives nothing');
+
+  // Reassigning the lead has to move its children in both directions, or the old owner keeps a copy.
+  const before1 = (await pull(users.exec1.accessToken)).nextCursor;
+  const before2 = (await pull(users.exec2.accessToken)).nextCursor;
+  w = await push(users.manager.accessToken, [mut('leads', lead.id, { ownerId: users.exec2.user.id })]);
+  ok(w.body.results[0].status === 'applied', 'the manager reassigns the lead');
+  const moved1 = (await pull(users.exec1.accessToken, before1)).changes.filter((c) => c.entity === 'notes' && c.row.id === noteId);
+  const moved2 = (await pull(users.exec2.accessToken, before2)).changes.filter((c) => c.entity === 'notes' && c.row.id === noteId);
+  ok(moved1.length === 1 && moved1[0].deleted && moved1[0].reason === 'scope', 'the old owner is told to drop the note');
+  ok(moved2.length === 1 && !moved2[0].deleted, 'the new owner receives it');
+
+  // An exec may not write on a lead that is no longer theirs, however they came by the id.
+  w = await push(users.exec1.accessToken, [mut('notes', randomUUID(), { leadId: lead.id, body: 'still mine?', kind: 'note', authorId: users.exec1.user.id })]);
+  ok(w.body.results[0].reason === 'forbidden', 'the old owner can no longer write notes on that lead');
+
+  await push(users.manager.accessToken, [mut('leads', lead.id, { ownerId: users.exec1.user.id })]);
+}
+
+console.log('# protocol negotiation (A19)');
+{
+  const old = await j('/v1/sync/push', { token: users.exec1.accessToken, method: 'POST', body: { protocol: 0, deviceId: 'ancient', mutations: [] } });
+  ok(old.status === 426 && old.body.error === 'upgrade_required', 'a push from an old build is refused with 426');
+  ok(old.body.yours === 0 && Number.isInteger(old.body.current) && Number.isInteger(old.body.minimum),
+    `the 426 names the versions the server speaks (${old.body.minimum}-${old.body.current}), not just "update"`);
+  ok((await j('/v1/sync/pull?cursor=0&limit=1&protocol=0', { token: users.exec1.accessToken })).status === 426,
+    'pull enforces the same floor as push');
+  ok((await j(`/v1/sync/pull?cursor=0&limit=1&protocol=${old.body.current}`, { token: users.exec1.accessToken })).status === 200,
+    'the current protocol is accepted');
+  ok((await j('/v1/sync/pull?cursor=0&limit=1', { token: users.exec1.accessToken })).status === 200,
+    'a client that sends no protocol still syncs');
+}
+
+console.log('# keyset pagination, filter, sort and search (A30)');
+{
+  const tok = 'Zed' + Math.random().toString(36).slice(2, 7);
+  await j('/v1/records/leads', { token: users.owner.accessToken, method: 'POST', body: { name: `${tok} Probe`, stage: 'New', temp: 'Warm', valueMinor: 0, currency: 'INR', tags: [], waOptIn: false } });
+
+  const all = await j('/v1/records/leads?limit=200', { token: users.owner.accessToken });
+  ok(all.status === 200 && Array.isArray(all.body.items) && all.body.nextCursor === null && all.body.hasMore === false,
+    `one large page holds every lead (${all.body.items?.length}) and says so`);
+
+  // Walk it two at a time: the pages must tile the list exactly — nothing twice, nothing skipped.
+  const seen = [];
+  let cursor = null, pages = 0;
+  do {
+    const page = await j(`/v1/records/leads?limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { token: users.owner.accessToken });
+    seen.push(...page.body.items.map((l) => l.id));
+    cursor = page.body.nextCursor;
+    pages++;
+  } while (cursor && pages < 50);
+  ok(pages > 1, `paging a 2-row window took several pages (${pages})`);
+  ok(new Set(seen).size === seen.length, 'no row appears on two pages');
+  ok(seen.length === all.body.items.length, `paging saw every row (${seen.length} of ${all.body.items.length})`);
+
+  const asc = (await j('/v1/records/leads?limit=200&sort=name&dir=asc', { token: users.owner.accessToken })).body.items.map((l) => l.name);
+  ok(JSON.stringify(asc) === JSON.stringify([...asc].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))), 'sort=name&dir=asc comes back sorted');
+
+  const found = await j(`/v1/records/leads?q=${tok}`, { token: users.owner.accessToken });
+  ok(found.body.items.length === 1 && found.body.items[0].name.includes(tok), 'q= searches the name column');
+
+  const stage = all.body.items[0].stage;
+  const filtered = await j(`/v1/records/leads?limit=200&stage=${encodeURIComponent(stage)}`, { token: users.owner.accessToken });
+  ok(filtered.body.items.length > 0 && filtered.body.items.every((l) => l.stage === stage), `stage= filters the page (${stage})`);
+
+  // Nothing from the query string reaches SQL as an identifier: unknown keys are ignored, not executed.
+  const junk = await j('/v1/records/leads?limit=200&sort=password_hash&dir=sideways&wat=1&owner_id=x', { token: users.owner.accessToken });
+  ok(junk.status === 200 && junk.body.items.length === all.body.items.length, 'unknown sort and filter keys are ignored');
+
+  const mine = await j('/v1/records/leads?limit=200', { token: users.exec1.accessToken });
+  ok(mine.body.items.every((l) => l.ownerId === users.exec1.user.id), 'a page is scoped exactly like a pull');
+  ok((await j('/v1/records/tasks?limit=5', { token: users.viewer.accessToken })).status === 404, 'no read permission: the entity is not revealed');
 }
 
 console.log(failed ? `\n${failed} of ${total} checks FAILED` : `\nALL PASSED (${total} checks)`);

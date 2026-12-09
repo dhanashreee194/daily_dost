@@ -61,9 +61,15 @@ const SORTABLE: Record<string, string[]> = {
   messages: ['updatedAt', 'createdAt'],
 };
 
-/** `<sort value>|<id>`, base64url so it survives a query string and is obviously opaque. */
-const encodeCursor = (value: unknown, id: string) =>
-  Buffer.from(`${value instanceof Date ? value.toISOString() : String(value ?? '')}|${id}`).toString('base64url');
+/**
+ * `<sort value>|<id>`, base64url so it survives a query string and is obviously opaque.
+ *
+ * The value is rendered to text by Postgres, never by JavaScript: a `Date` holds milliseconds and
+ * `updated_at` holds microseconds, so a cursor built from a JS Date rounds *down* and the next page
+ * silently skips every row inside that microsecond. The suite caught it paging two rows at a time.
+ */
+const encodeCursor = (value: string | null, id: string) =>
+  Buffer.from(`${value ?? ''}|${id}`).toString('base64url');
 
 function decodeCursor(cursor?: string): { value: string; id: string } | null {
   if (!cursor) return null;
@@ -367,8 +373,11 @@ export class SyncService {
     }
 
     params.push(opts.limit + 1);
+    // `__cursor` is the sort value as Postgres itself prints it, so the next page resumes on exactly
+    // the value this page ended on. Casting it back in the comparison keeps the index usable.
     const rows = (await c.query(
-      `select t.* from ${from} where ${where.join(' and ')} order by t.${sortCol} ${dir}, t.id ${dir} limit $${params.length}`,
+      `select t.*, t.${sortCol}::text as __cursor from ${from} where ${where.join(' and ')}
+       order by t.${sortCol} ${dir}, t.id ${dir} limit $${params.length}`,
       params)).rows;
 
     const hasMore = rows.length > opts.limit;
@@ -376,7 +385,7 @@ export class SyncService {
     const last = items[items.length - 1];
     return {
       items: items.map((r) => rowToSync(entity, r)),
-      nextCursor: hasMore && last ? encodeCursor(last[sortCol], last.id) : null,
+      nextCursor: hasMore && last ? encodeCursor(last.__cursor, last.id) : null,
       hasMore,
     };
   }

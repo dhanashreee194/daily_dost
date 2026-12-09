@@ -1,6 +1,6 @@
 # 07 · Handover — where the work stands, who takes what, and how to run it
 
-**Written 9 Dec 2026.** Read this with [06-task-split-3-devs.md](06-task-split-3-devs.md) open: that document is
+**Written 9 Dec 2026, updated the same evening when PR #3 went up.** Read this with [06-task-split-3-devs.md](06-task-split-3-devs.md) open: that document is
 the plan of record (§10 is the module cut the team agreed to run), this one is its current state and the
 instructions a new person needs on day one.
 
@@ -31,7 +31,7 @@ the entity schemas, the merge logic. The server enforces them; clients use them 
 |---|---|---|---|
 | `main` | merged, CI green | S1 foundation | — |
 | `s2/stages-dedupe-teams` | **PR #2 open, CI green** | S2: A16 A13 A15 A7 A29 C1 C11 | **Review and merge first.** Everything below assumes it is in. |
-| `s3/visibility-pagination-comms` | **local commit, never pushed** | S3 part: A8 A19 A30, plus migration `0003` | Push, finish, open a PR — see §5 |
+| `s3/visibility-pagination-comms` | **PR #3 open, CI green** | S3 part: A8 A19 A30, plus migration `0003` | Finish the rest of S3 on top of it, or merge it as it stands — see §5 |
 
 ### 2.2 Delivered and verified (on `main`)
 
@@ -65,14 +65,21 @@ every role; a caller with no write permission learned whether their payload pars
 > **Correction to §11 of the plan:** the duplicate warning added to the web lead form is part of **B6** (lead form),
 > not B28 (web performance pass). B6 is still open for its remaining field work.
 
-### 2.4 Half-finished (branch `s3/visibility-pagination-comms`)
+### 2.4 Three of eight S3 tasks (PR #3, CI green)
 
-Compiles, 38 unit tests pass, boundaries clean. **Nothing has run against a database**, so migration `0003` has
-never been applied anywhere. Details and the exact next steps are in §5.
+| Task | What it is |
+|---|---|
+| A8 | Notes and messages are visible through the lead they hang off, not their author or sender |
+| A19 | Protocol floor enforced on pull as well as push, with a 426 that names the versions |
+| A30 | The records list is a keyset page with allow-listed filter, sort and search |
+
+Migration `0003` has been applied to a fresh database and the suite passes: **132 black-box checks** (22 of them
+new) and **18 RLS checks**. The remaining five S3 tasks are unstarted — see §5 and §6.
 
 ### 2.5 Budget
 
-260 ideal-dev-days planned, **44 delivered** (S1 17 d, S2 20 d, S3 part 7 d), **216 remaining**. At ~7.4 effective
+260 ideal-dev-days planned, **44 delivered** (S1 17 d, S2 20 d, S3 part 7 d), **216 remaining**
+(Dev 1 64, Dev 2 73, Dev 3 72, plus the 7 d of S3 now verified and in review). At ~7.4 effective
 days per developer per sprint that is S3–S13, MVP gate still at S8, provided the external blockers in §7 are
 started now rather than when their sprint arrives.
 
@@ -201,10 +208,10 @@ service container, and `mobile typecheck`.
 
 ---
 
-## 5 · Handing over the in-flight branch
+## 5 · The S3 branch
 
-`s3/visibility-pagination-comms`, one local commit, **never pushed**. It crosses module lines, which is why it
-should be pushed and merged early rather than sat on.
+`s3/visibility-pagination-comms` — [PR #3](https://github.com/dhanashreee194/daily_dost/pull/3), CI green. It
+crosses module lines, which is why it should merge early rather than be sat on.
 
 **What is in it**
 
@@ -220,18 +227,18 @@ should be pushed and merged early rather than sat on.
   invite/reset token table (Dev 2), the C16 consent store and the C18 round-robin cursor (Dev 3); the assignment
   rules are already part of the tenant-settings contract with validation.
 
-**What is missing before it can merge**
+**What the paging checks found, and what it cost to fix**
 
-1. Run migration `0003` against a real database — it has never been applied. Check the re-log of notes and
-   messages lands the right `owner_before` / `owner_after`.
-2. e2e checks for all three tasks: a manager's note on an exec's lead is visible to that exec; reassigning the
-   lead moves the notes and sends the old owner a scope-delete; a stale `protocol` gets a 426 on both push and
-   pull; the records list pages through more rows than one page holds without repeating or skipping.
-3. `docs/openapi.yaml` — the records list response changed shape, and the 426 body is new. The drift test will
-   fail until both are described.
-4. The web app still calls `/v1/records` nowhere, but **the e2e suite asserts the old array shape** in its REST
-   section. Update it.
-5. §11 of the plan doc needs an S3 entry.
+The cursor was built from the JavaScript `Date` of the last row — milliseconds — while `updated_at` holds
+microseconds. Each page resumed just before the row it should have resumed after, so every row inside that
+microsecond was skipped: a walk in pages of two returned 12 of 15 leads. The cursor is now the value as Postgres
+prints it, and the suite walks the list two rows at a time and asserts the pages tile it exactly. Seeded rows
+share a timestamp, which is why a 15-row demo workspace caught what a hand test on live data would not have.
+
+**What is left on this branch**
+
+Nothing blocking: it can merge as it stands. The five unstarted S3 tasks (A9, C2, C16, C18, C20) are §6's
+"next" rows and can be built on top of it or after it merges.
 
 **Risk to watch:** A8 changes who can see existing rows. On a real deployment the migration's re-log makes every
 client re-pull affected notes and messages; on a large tenant that is a burst of change-log rows. Worth a look at
@@ -244,15 +251,15 @@ client re-pull affected notes and messages; on a large tenant that is a burst of
 Status column: **next** = start here, **open** = not started, **blocked** = waiting on something in §7.
 Days are the plan's ideal-day estimates.
 
-### 6.1 Dev 1 · Platform, sync & release — 71 d remaining
+### 6.1 Dev 1 · Platform, sync & release — 64 d remaining
 
 Owns M0, M2, M3, M7, M12, M13, M15. The through-line: the sync engine and everything that proves the system is
 safe to run.
 
 | # | Task | d | Sprint | Status | Notes |
 |---|---|---|---|---|---|
-| A8 A19 A30 | finish and land the S3 branch | 7 | S3 | **next** | see §5 — mostly written, nothing verified |
-| A6 | Audit log coverage + `GET /v1/admin/audit` paged | 2 | S3 | open | rows are already written by settings, merge, import and export; the read API is missing |
+| A8 A19 A30 | ~~land the S3 branch~~ | 7 | S3 | done | PR #3, verified against a real database (§5) |
+| A6 | Audit log coverage + `GET /v1/admin/audit` paged | 2 | S3 | **next** | rows are already written by settings, merge, import and export; the read API is missing |
 | A11 | Field-level masking (phone/email for viewer) | 2 | S6 | open | A13's dedupe already masks; reuse that shape |
 | A20 | Initial-sync paging, 100 k rows < 60 s | 3 | S4 | open | |
 | A21 | Conflict records + conflicts feed | 2 | S5 | open | pairs with B4 |
@@ -269,8 +276,8 @@ safe to run.
 | A31 B19 B20 B21 C30 | i18n and accessibility | 10 | S9–S13 | open | a missing key must fail the build |
 | A25 A26 A27 B22 B29 B30 C10 | Security, load, backups, Playwright, launch | 17 | S8–S13 | open | |
 
-**Start with:** the S3 branch (§5), then A6 — the audit rows exist and nobody can read them, which is the kind of
-gap a customer finds first.
+**Start with:** A6 — the audit rows exist and nobody can read them, which is the kind of gap a customer finds
+first. A21 and B4 pair well after it: the sync engine can already reach an `upgrade` state no client renders.
 
 ### 6.2 Dev 2 · Clients, leads & AI — 73 d remaining
 
@@ -402,7 +409,8 @@ in `0003`, and both are two-day tasks that make inbound WhatsApp behave like a r
 2. **CODEOWNERS is inert** — it holds `@DEV1-HANDLE`-style placeholders and the branch rule is not switched on.
 3. **`apps/mobile` is outside the workspace** — its dependencies install separately; CI has a second job for it.
 4. **No EAS build has ever run.** `eas.json` is configuration only.
-5. **Migration `0003` has never been applied** (§5).
+5. **Migration `0003` changes what existing clients can see** — it re-logs every note and message against its
+   lead's owner, so each client re-pulls them. On a large tenant that is a burst of change-log rows.
 6. **No admin UI for settings** (B18) — stages are changed with a `PATCH` today.
 7. **AI is disabled by default** (`AI_PROVIDER=none` returns `503 ai_disabled`) so CI needs no key.
 8. **Notes and messages change visibility rules** in the S3 branch; anyone testing against an old database must
