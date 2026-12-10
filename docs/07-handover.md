@@ -319,7 +319,7 @@ Owns M14 (done), M1, M4b, M4c, M4d, M8c, M10.
 
 | # | Task | d | Sprint | Status | Notes |
 |---|---|---|---|---|---|
-| A9 | User lifecycle: invite, password reset, deactivate + remote wipe, email adapter | 4 | S3 | **next** | schema is already in migration `0003`; pull now delivers the wipe flag and clears it, and a role change sets it (§2.5); see §6.4 |
+| A9 | User lifecycle: invite, password reset, deactivate + remote wipe, email adapter | 4 | S3 | **in review** | branch `s3/a9-user-lifecycle`; no web screens for accept/reset yet; a deactivation wipe stays set so every device gets it, a role-change wipe is still cleared on the first pull |
 | C2 | Mobile auth hardening: refresh rotation, SecureStore, biometric/PIN, offline session | 3 | S3 | **next** | mobile still has no refresh rotation — `accessTokenOf` returns a stale token |
 | A10 | Device registry + offline-session enforcement | 3 | S5 | open | |
 | B3 | Session hardening: offline countdown, forced re-auth | 2 | S9 | open | |
