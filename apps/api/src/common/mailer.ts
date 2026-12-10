@@ -23,6 +23,8 @@ export interface MailTransport {
   send(mail: Mail & { from: string }): Promise<void>;
 }
 
+let seq = 0;
+
 export class LogTransport implements MailTransport {
   private log = new Logger('mail');
   constructor(private outboxDir?: string) {}
@@ -31,8 +33,9 @@ export class LogTransport implements MailTransport {
     this.log.log(`to=${mail.to} subject="${mail.subject}"\n${mail.text}`);
     if (!this.outboxDir) return;
     mkdirSync(this.outboxDir, { recursive: true });
-    // Name sorts by time, so "the latest mail to X" is the last matching file.
-    const name = `${Date.now()}-${randomBytes(4).toString('hex')}.json`;
+    // Name sorts by time, then by a counter for mails in the same millisecond, so "the latest
+    // mail to X" is the last matching file.
+    const name = `${Date.now()}-${String(seq++ % 1e6).padStart(6, '0')}-${randomBytes(2).toString('hex')}.json`;
     writeFileSync(join(this.outboxDir, name), JSON.stringify({ ...mail, at: new Date().toISOString() }));
   }
 }
