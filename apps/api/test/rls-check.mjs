@@ -118,18 +118,54 @@ await asTenant(demo.id, async (c) => {
   ok(!inserted, 'and a new row cannot be inserted into one');
 });
 
-// Tidy up: the probe tenant's rows, then the tenant itself.
+console.log('# the audit log is append-only for the application role (A6)');
+await asTenant(demo.id, async (c) => {
+  // An audit log the application can rewrite records only what the application still wants
+  // recorded. 0005 leaves it insert-and-read for `crm_app`; changing a row needs a migration.
+  const id = (await c.query(
+    `insert into audit_log(tenant_id,user_id,action,target) values($1,null,'probe.append',null) returning id`,
+    [demo.id])).rows[0]?.id;
+  ok(!!id, 'the application can add a row');
+
+  // Savepoints: a refused statement aborts the transaction, and the next probe would then fail
+  // for the wrong reason and still look like a pass.
+  let rewrote = true;
+  await c.query('savepoint probe');
+  try { await c.query(`update audit_log set action = 'probe.tamper' where id = $1`, [id]); }
+  catch { rewrote = false; await c.query('rollback to savepoint probe'); }
+  ok(!rewrote, 'but cannot rewrite one');
+
+  let removed = true;
+  await c.query('savepoint probe2');
+  try { await c.query('delete from audit_log where id = $1', [id]); }
+  catch { removed = false; await c.query('rollback to savepoint probe2'); }
+  ok(!removed, 'and cannot delete one');
+});
+
+// Tidy up: the probe tenant's rows, then the tenant itself. The audit row outlives the application
+// role's reach now (0005), so that one is removed with the migration/admin connection.
 await (async () => {
   const c = await pool.connect();
   try {
     await c.query('begin');
     await c.query(`select set_config('app.tenant_id', $1, true)`, [other.id]);
-    await c.query('delete from audit_log where tenant_id = $1', [other.id]);
     await c.query('delete from leads where tenant_id = $1', [other.id]);
     await c.query('delete from users where tenant_id = $1', [other.id]);
     await c.query('commit');
-    await c.query('delete from tenants where id = $1', [other.id]);
   } finally { c.release(); }
+
+  const adminUrl = process.env.DATABASE_ADMIN_URL;
+  if (!adminUrl) {
+    console.log('  NOTE  DATABASE_ADMIN_URL is not set; leaving the probe tenant behind for the next migrate/seed to clear');
+    return;
+  }
+  const admin = new pg.Client({ connectionString: adminUrl });
+  await admin.connect();
+  try {
+    await admin.query(`select set_config('app.tenant_id', $1, false)`, [other.id]);
+    await admin.query('delete from audit_log where tenant_id = $1', [other.id]);
+    await admin.query('delete from tenants where id = $1', [other.id]);
+  } finally { await admin.end(); }
 })();
 
 await pool.end();

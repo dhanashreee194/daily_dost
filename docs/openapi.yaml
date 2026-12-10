@@ -432,7 +432,7 @@ paths:
   /v1/leads/dedupe-check:
     post:
       tags: [leads]
-      summary: Leads that look like the one described. Requires `lead:read`.
+      summary: Leads that look like the one described. Requires `lead:create`.
       description: |
         Phone and email match exactly (both are normalised on write), name matches with company
         case-insensitively. Candidates the caller may not see are returned without contact

@@ -222,10 +222,11 @@ const dupeA = randomUUID();
   ok(!!masked && masked.visible === false, "another exec is still warned about a lead they cannot see");
   ok(masked?.phone === null && masked?.company === null, 'but is shown none of its details');
 
-  d = await check(users.viewer.accessToken, { phone: '+919876500001' });
-  const viewerMasked = d.body.candidates?.[0];
-  ok(viewerMasked?.visible === true && viewerMasked?.phone === '[phone]',
-    'viewer duplicate detection masks contact fields but preserves the visible candidate');
+  // A11 · masking the phone in this answer is pointless while the answer itself confirms the
+  // number: `reasons: ['phone']` plus a name is the mapping a viewer must not have. A viewer
+  // cannot create a lead, so they have no duplicate to check.
+  ok((await check(users.viewer.accessToken, { phone: '+919876500001' })).status === 403,
+    'a viewer cannot use duplicate detection as a phone-number oracle');
 
   const dupeB = randomUUID();
   await push(users.exec1.accessToken, [mut('leads', dupeB, { name: 'Ravi Kumar', email: 'ravi@kumarsteel.test', stage: 'New', temp: 'Hot', valueMinor: 250000, currency: 'INR', tags: ['expo'], waOptIn: true, ownerId: users.exec1.user.id })]);
@@ -344,7 +345,8 @@ console.log('# role x endpoint matrix (A29)');
     ['POST   /v1/records/leads',        'y y y - -', { m: 'POST',  p: '/v1/records/leads', b: { name: 'Matrix probe', stage: 'New', temp: 'Warm', valueMinor: 0, currency: 'INR', tags: [], waOptIn: false }, deny: 'reason' }],
     ['PATCH  /v1/records/leads/:id',    'y y - - -', { m: 'PATCH', p: `/v1/records/leads/${othersLead}`, b: { note: 'matrix probe' }, deny: 'reason' }],
     ['DELETE /v1/records/leads/:id',    'y - - - -', { m: 'DELETE', p: `/v1/records/leads/${nowhere}`, deny: 'reason' }],
-    ['POST   /v1/leads/dedupe-check',   'y y y y y', { m: 'POST',  p: '/v1/leads/dedupe-check', b: { phone: '+919000000001' } }],
+    ['POST   /v1/leads/dedupe-check',   'y y y - -', { m: 'POST',  p: '/v1/leads/dedupe-check', b: { phone: '+919000000001' } }],
+    ['GET    /v1/admin/audit',          'y - - - -', { m: 'GET',   p: '/v1/admin/audit?limit=1' }],
     ['POST   /v1/leads/:id/merge',      'y y y - -', { m: 'POST',  p: `/v1/leads/${nowhere}/merge`, b: { duplicateId: randomUUID() } }],
     ['POST   /v1/leads/import',         'y y y - -', { m: 'POST',  p: '/v1/leads/import', b: { csv: 'x', mapping: {} } }],
     ['GET    /v1/leads/export',         'y y - y -', { m: 'GET',   p: '/v1/leads/export' }],
