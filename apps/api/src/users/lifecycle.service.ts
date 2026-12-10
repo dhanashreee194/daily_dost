@@ -121,7 +121,7 @@ export class LifecycleService {
     const hash = await this.auth.hashPassword(password);
     return this.consume(token, 'invite', async (c, tenant, user) => {
       await c.query(`update users set password_hash = $2, last_login_at = now() where id = $1`, [user.id, hash]);
-      await c.query(`insert into audit_log(tenant_id,user_id,action,target) values($1,$2,'user.invite_accept',$2)`, [tenant.id, user.id]);
+      await c.query(`insert into audit_log(tenant_id,user_id,action,target) values($1,$2,'user.invite_accept',$3)`, [tenant.id, user.id, user.id]);
       return this.auth.issueSession(c, tenant, user, randomUUID(), deviceId);
     });
   }
@@ -134,7 +134,7 @@ export class LifecycleService {
       const u = (await c.query(`select id, email, name from users where lower(email) = lower($1) and status = 'active'`, [email])).rows[0];
       if (!u) return null;
       const t = await this.issueToken(c, tenant.id, u.id, 'reset', null);
-      await c.query(`insert into audit_log(tenant_id,user_id,action,target) values($1,$2,'user.password_forgot',$2)`, [tenant.id, u.id]);
+      await c.query(`insert into audit_log(tenant_id,user_id,action,target) values($1,$2,'user.password_forgot',$3)`, [tenant.id, u.id, u.id]);
       return {
         to: u.email,
         subject: 'Reset your SimpleCRM password',
@@ -150,7 +150,7 @@ export class LifecycleService {
     await this.consume(token, 'reset', async (c, tenant, user) => {
       await c.query(`update users set password_hash = $2 where id = $1`, [user.id, hash]);
       await this.auth.revokeAll(c, user.id);
-      await c.query(`insert into audit_log(tenant_id,user_id,action,target) values($1,$2,'user.password_reset',$2)`, [tenant.id, user.id]);
+      await c.query(`insert into audit_log(tenant_id,user_id,action,target) values($1,$2,'user.password_reset',$3)`, [tenant.id, user.id, user.id]);
     });
     return { ok: true };
   }
