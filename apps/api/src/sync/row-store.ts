@@ -1,5 +1,7 @@
 import type { PoolClient } from 'pg';
 import { Hlc, SYNC_ENTITIES, applyPatchLww, camelToSnake, type SyncRow } from '@simplecrm/shared';
+import type { Actor } from '@simplecrm/shared';
+import { maskViewerSensitiveFields } from '../common/masking';
 
 /** Server-side clock. `receive()` is called for every client HLC so server writes always order after them. */
 export const serverClock = new Hlc('server');
@@ -9,7 +11,7 @@ export const toCol = (col: string, v: unknown) =>
   JSON_COLS.has(col) && v !== null && v !== undefined ? JSON.stringify(v) : v;
 
 /** DB row (snake_case) -> wire row (camelCase) containing only fields clients may see. */
-export function rowToSync(entity: string, r: Record<string, any>): SyncRow {
+export function rowToSync(entity: string, r: Record<string, any>, actor?: Actor): SyncRow {
   const def = SYNC_ENTITIES[entity];
   const out: SyncRow = { id: r.id, _clocks: r.field_clocks ?? {}, deletedAt: r.deleted_at?.toISOString?.() ?? null };
   for (const f of new Set([...def.writable, ...def.readonly, def.ownerField])) {
@@ -17,7 +19,9 @@ export function rowToSync(entity: string, r: Record<string, any>): SyncRow {
     const v = r[camelToSnake(f)];
     if (v !== undefined) out[f] = v instanceof Date ? v.toISOString() : v;
   }
-  return out;
+  return entity === 'leads'
+    ? maskViewerSensitiveFields(out as unknown as Record<string, unknown>, actor, entity) as unknown as SyncRow
+    : out;
 }
 
 export async function logChange(c: PoolClient, tenantId: string, entity: string, rowId: string, before: string | null, after: string | null) {

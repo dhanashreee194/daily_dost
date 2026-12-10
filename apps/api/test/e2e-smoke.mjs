@@ -28,6 +28,8 @@ ok(count('owner', 'leads') === 5, 'owner sees all 5 leads');
 ok(count('manager', 'leads') === 5, 'manager sees team leads (5)');
 ok(count('exec1', 'leads') === 3 && count('exec2', 'leads') === 2, 'execs see only own leads (3 / 2)');
 ok(count('viewer', 'leads') === 5 && count('viewer', 'tasks') === 0, 'viewer reads leads, no tasks');
+ok(pulls.viewer.changes.filter((c) => c.entity === 'leads').every((c) => c.row.phone === '[phone]' && c.row.email === '[email]' || c.row.phone === '[phone]' && c.row.email == null),
+  'viewer sync pull masks lead phone and email');
 ok(count('exec1', 'tasks') === 3, 'exec sees only own tasks');
 
 console.log('# write permissions');
@@ -123,6 +125,26 @@ console.log('# REST + auth');
 const rest = await j('/v1/records/leads', { token: users.exec1.accessToken });
 ok(rest.status === 200 && Array.isArray(rest.body.items) && rest.body.items.every((l) => l.ownerId === users.exec1.user.id), 'REST list is a page, scoped to own leads');
 {
+  const viewerRest = await j('/v1/records/leads?limit=200', { token: users.viewer.accessToken });
+  ok(viewerRest.status === 200 && viewerRest.body.items.every((l) => l.phone === '[phone]' && (l.email === '[email]' || l.email == null)),
+    'viewer REST lead list masks phone and email');
+  const leadId = viewerRest.body.items[0]?.id;
+  if (leadId) {
+    const viewerGet = await j(`/v1/records/leads/${leadId}`, { token: users.viewer.accessToken });
+    ok(viewerGet.status === 200 && viewerGet.body.phone === '[phone]' && (viewerGet.body.email === '[email]' || viewerGet.body.email == null),
+      'viewer REST single-lead read masks contact fields');
+  }
+  const ownerRest = await j('/v1/records/leads?limit=200', { token: users.owner.accessToken });
+  ok(ownerRest.status === 200 && ownerRest.body.items.every((l) => l.phone !== '[phone]' && l.phone !== '[email]' ),
+    'owner REST lead list retains unmasked phone values');
+  const execRest = await j('/v1/records/leads?limit=200', { token: users.exec1.accessToken });
+  ok(execRest.status === 200 && execRest.body.items.every((l) => l.phone !== '[phone]' ),
+    'sales exec REST lead list retains unmasked phone values');
+  const marketingRest = await j('/v1/records/leads?limit=200', { token: users.marketing.accessToken });
+  ok(marketingRest.status === 200 && marketingRest.body.items.every((l) => l.phone !== '[phone]' ),
+    'marketing manager REST lead list retains unmasked phone values');
+}
+{
   const audit = await j('/v1/admin/audit?limit=2', { token: users.owner.accessToken });
   ok(audit.status === 200 && Array.isArray(audit.body.items) && typeof audit.body.hasMore === 'boolean',
     'owner can read a paginated tenant audit page');
@@ -199,6 +221,11 @@ const dupeA = randomUUID();
   const masked = d.body.candidates?.[0];
   ok(!!masked && masked.visible === false, "another exec is still warned about a lead they cannot see");
   ok(masked?.phone === null && masked?.company === null, 'but is shown none of its details');
+
+  d = await check(users.viewer.accessToken, { phone: '+919876500001' });
+  const viewerMasked = d.body.candidates?.[0];
+  ok(viewerMasked?.visible === true && viewerMasked?.phone === '[phone]',
+    'viewer duplicate detection masks contact fields but preserves the visible candidate');
 
   const dupeB = randomUUID();
   await push(users.exec1.accessToken, [mut('leads', dupeB, { name: 'Ravi Kumar', email: 'ravi@kumarsteel.test', stage: 'New', temp: 'Hot', valueMinor: 250000, currency: 'INR', tags: ['expo'], waOptIn: true, ownerId: users.exec1.user.id })]);
