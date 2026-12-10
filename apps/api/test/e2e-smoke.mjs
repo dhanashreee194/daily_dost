@@ -28,6 +28,8 @@ ok(count('owner', 'leads') === 5, 'owner sees all 5 leads');
 ok(count('manager', 'leads') === 5, 'manager sees team leads (5)');
 ok(count('exec1', 'leads') === 3 && count('exec2', 'leads') === 2, 'execs see only own leads (3 / 2)');
 ok(count('viewer', 'leads') === 5 && count('viewer', 'tasks') === 0, 'viewer reads leads, no tasks');
+ok(pulls.viewer.changes.filter((c) => c.entity === 'leads').every((c) => c.row.phone === '[phone]' && c.row.email === '[email]' || c.row.phone === '[phone]' && c.row.email == null),
+  'viewer sync pull masks lead phone and email');
 ok(count('exec1', 'tasks') === 3, 'exec sees only own tasks');
 
 console.log('# write permissions');
@@ -122,6 +124,43 @@ console.log('# phone numbers in E.164 (A14)');
 console.log('# REST + auth');
 const rest = await j('/v1/records/leads', { token: users.exec1.accessToken });
 ok(rest.status === 200 && Array.isArray(rest.body.items) && rest.body.items.every((l) => l.ownerId === users.exec1.user.id), 'REST list is a page, scoped to own leads');
+{
+  const viewerRest = await j('/v1/records/leads?limit=200', { token: users.viewer.accessToken });
+  ok(viewerRest.status === 200 && viewerRest.body.items.every((l) => l.phone === '[phone]' && (l.email === '[email]' || l.email == null)),
+    'viewer REST lead list masks phone and email');
+  const leadId = viewerRest.body.items[0]?.id;
+  if (leadId) {
+    const viewerGet = await j(`/v1/records/leads/${leadId}`, { token: users.viewer.accessToken });
+    ok(viewerGet.status === 200 && viewerGet.body.phone === '[phone]' && (viewerGet.body.email === '[email]' || viewerGet.body.email == null),
+      'viewer REST single-lead read masks contact fields');
+  }
+  const ownerRest = await j('/v1/records/leads?limit=200', { token: users.owner.accessToken });
+  ok(ownerRest.status === 200 && ownerRest.body.items.every((l) => l.phone !== '[phone]' && l.phone !== '[email]' ),
+    'owner REST lead list retains unmasked phone values');
+  const execRest = await j('/v1/records/leads?limit=200', { token: users.exec1.accessToken });
+  ok(execRest.status === 200 && execRest.body.items.every((l) => l.phone !== '[phone]' ),
+    'sales exec REST lead list retains unmasked phone values');
+  const marketingRest = await j('/v1/records/leads?limit=200', { token: users.marketing.accessToken });
+  ok(marketingRest.status === 200 && marketingRest.body.items.every((l) => l.phone !== '[phone]' ),
+    'marketing manager REST lead list retains unmasked phone values');
+}
+{
+  const audit = await j('/v1/admin/audit?limit=2', { token: users.owner.accessToken });
+  ok(audit.status === 200 && Array.isArray(audit.body.items) && typeof audit.body.hasMore === 'boolean',
+    'owner can read a paginated tenant audit page');
+  ok((await j('/v1/admin/audit?limit=201', { token: users.owner.accessToken })).status === 400,
+    'audit limit outside 1–200 is rejected');
+  ok((await j('/v1/admin/audit?cursor=not-valid', { token: users.owner.accessToken })).status === 400,
+    'malformed audit cursor is rejected');
+  ok((await j('/v1/admin/audit', { token: users.viewer.accessToken })).status === 403,
+    'viewer cannot read the audit log');
+  ok((await j('/v1/admin/audit', { token: users.exec1.accessToken })).status === 403,
+    'sales exec cannot read the audit log');
+  if (audit.status === 200 && audit.body.nextCursor) {
+    const next = await j(`/v1/admin/audit?limit=2&cursor=${encodeURIComponent(audit.body.nextCursor)}`, { token: users.owner.accessToken });
+    ok(next.status === 200 && Array.isArray(next.body.items), 'a valid audit cursor returns the next page');
+  }
+}
 ok((await j('/v1/admin/users', { token: users.exec1.accessToken })).status === 403, 'exec cannot list users (RBAC)');
 ok((await j('/v1/admin/users', { token: users.owner.accessToken })).status === 200, 'owner can list users');
 ok((await j('/v1/sync/pull')).status === 401, 'no token => 401');
@@ -182,6 +221,12 @@ const dupeA = randomUUID();
   const masked = d.body.candidates?.[0];
   ok(!!masked && masked.visible === false, "another exec is still warned about a lead they cannot see");
   ok(masked?.phone === null && masked?.company === null, 'but is shown none of its details');
+
+  // A11 · masking the phone in this answer is pointless while the answer itself confirms the
+  // number: `reasons: ['phone']` plus a name is the mapping a viewer must not have. A viewer
+  // cannot create a lead, so they have no duplicate to check.
+  ok((await check(users.viewer.accessToken, { phone: '+919876500001' })).status === 403,
+    'a viewer cannot use duplicate detection as a phone-number oracle');
 
   const dupeB = randomUUID();
   await push(users.exec1.accessToken, [mut('leads', dupeB, { name: 'Ravi Kumar', email: 'ravi@kumarsteel.test', stage: 'New', temp: 'Hot', valueMinor: 250000, currency: 'INR', tags: ['expo'], waOptIn: true, ownerId: users.exec1.user.id })]);
@@ -300,7 +345,8 @@ console.log('# role x endpoint matrix (A29)');
     ['POST   /v1/records/leads',        'y y y - -', { m: 'POST',  p: '/v1/records/leads', b: { name: 'Matrix probe', stage: 'New', temp: 'Warm', valueMinor: 0, currency: 'INR', tags: [], waOptIn: false }, deny: 'reason' }],
     ['PATCH  /v1/records/leads/:id',    'y y - - -', { m: 'PATCH', p: `/v1/records/leads/${othersLead}`, b: { note: 'matrix probe' }, deny: 'reason' }],
     ['DELETE /v1/records/leads/:id',    'y - - - -', { m: 'DELETE', p: `/v1/records/leads/${nowhere}`, deny: 'reason' }],
-    ['POST   /v1/leads/dedupe-check',   'y y y y y', { m: 'POST',  p: '/v1/leads/dedupe-check', b: { phone: '+919000000001' } }],
+    ['POST   /v1/leads/dedupe-check',   'y y y - -', { m: 'POST',  p: '/v1/leads/dedupe-check', b: { phone: '+919000000001' } }],
+    ['GET    /v1/admin/audit',          'y - - - -', { m: 'GET',   p: '/v1/admin/audit?limit=1' }],
     ['POST   /v1/leads/:id/merge',      'y y y - -', { m: 'POST',  p: `/v1/leads/${nowhere}/merge`, b: { duplicateId: randomUUID() } }],
     ['POST   /v1/leads/import',         'y y y - -', { m: 'POST',  p: '/v1/leads/import', b: { csv: 'x', mapping: {} } }],
     ['GET    /v1/leads/export',         'y y - y -', { m: 'GET',   p: '/v1/leads/export' }],

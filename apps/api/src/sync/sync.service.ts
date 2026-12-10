@@ -318,7 +318,7 @@ export class SyncService {
           const owner = (def.visibility ? r.vis_owner : undefined) ?? (r[camelToSnake(def.ownerField)] as string);
           const seen = [...(ownersSeen.get(`${entity}:${r.id}`) ?? [])];
           if (canOnRow(actor, readPerm, owner)) {
-            changes.push({ entity, row: rowToSync(entity, r), deleted: !!r.deleted_at, reason: r.deleted_at ? 'tombstone' : undefined });
+            changes.push({ entity, row: rowToSync(entity, r, actor), deleted: !!r.deleted_at, reason: r.deleted_at ? 'tombstone' : undefined });
           } else if (seen.some((o) => canOnRow(actor, readPerm, o))) {
             changes.push({ entity, row: { id: r.id, _clocks: {} }, deleted: true, reason: 'scope' });
           }
@@ -384,7 +384,7 @@ export class SyncService {
     const items = rows.slice(0, opts.limit);
     const last = items[items.length - 1];
     return {
-      items: items.map((r) => rowToSync(entity, r)),
+      items: items.map((r) => rowToSync(entity, r, actor)),
       nextCursor: hasMore && last ? encodeCursor(last.__cursor, last.id) : null,
       hasMore,
     };
