@@ -557,3 +557,72 @@ the 426 body, the `protocol` query parameter, `wipe`, and `reason: scope` on a c
 - **No client renders the `upgrade` state** the sync engine can now reach (B4, Dev 1).
 - **`change_log` grows by one row per note and message** when a lead is reassigned. Fine at demo size;
   A22 (compaction) should land before a tenant with real volume runs this.
+
+## S3 (part 2) — A6 and A11, on `Dev1/a6-a11-audit-masking`
+
+PR [#4](https://github.com/dhanashreee194/daily_dost/pull/4) (merged) and
+PR [#5](https://github.com/dhanashreee194/daily_dost/pull/5) (open). A6 was S3's and A11 was S6's;
+both are Dev 1's, and A11 came forward because the audit work had already opened the question of
+what a viewer is allowed to see.
+
+| Task | Owner | What landed |
+|---|---|---|
+| **A6** | Dev 1 | `GET /v1/admin/audit` — an owner-only keyset page (`{items, nextCursor, hasMore}`) over the log, with the cursor carrying the timestamp as Postgres prints it, the same shape A30 settled on. Coverage is the other half: a lead **delete** and a **reassignment** are written in `applyMutation`, where sync and REST both pass, so one insert covers every route in; a **permission change** is written by the new `PATCH /v1/admin/users/:id/role`; `user.create` records the role it granted. Migration `0005` revokes `update, delete, truncate` on `audit_log` from `crm_app`, so the log is append-only for the application and a retention change (A17) is a migration. |
+| **A11** | Dev 1 | Phone and email come back as `[phone]` / `[email]` for a viewer on every read path — sync pull, the records list, a single-lead read — masked centrally in `rowToSync` rather than per endpoint, with the actor threaded through. |
+
+**What the code review of #4 changed**
+
+Eight findings; the two that blocked merge landed before it merged, the rest are in #5.
+
+- **The duplicate check was an enumeration oracle.** `POST /v1/leads/dedupe-check` was gated on
+  `lead:read`, which a viewer holds at `all` scope, and it answers "does this phone exist?" with the
+  lead's name, company, owner and stage. Masking the phone in the reply hides nothing from a caller
+  who supplied the number — this is the mapping A11 exists to remove, and it was verified against a
+  running API. The route now needs `lead:create`. Nobody loses the warning: it is a step in creating
+  a lead, and both clients already gate the entry points on that permission.
+- **The audit log was rewritable by the API's own role**, because `0001` granted `update, delete` on
+  every table in the schema — the RLS suite's own teardown was deleting audit rows through it, which
+  is how we know. `0005` revokes them, and the suite now proves the property instead: append
+  succeeds, rewrite and delete are refused, each behind its own savepoint so a refusal cannot be
+  mistaken for the next probe failing.
+- **Masking had no way to take effect.** It is applied as rows leave the server, and pull is driven
+  by `change_log`, so a role change re-sent nothing: a demoted rep kept every lead's real phone
+  number in their local database indefinitely, and a promoted one would have kept seeing `[phone]`
+  until each lead changed. A role change now sets the A9 wipe flag for that user, and pull clears it
+  as it hands it over — only an active user reaches pull, so leaving it set would have wiped them on
+  every pull forever.
+- **Metadata was dropping the keys an auditor needs.** Whole keys were removed by name, and a login
+  row's only metadata is its device id, so every login came back `{}`. Secrets are still dropped;
+  identifiers are kept and free text is still redacted.
+
+**A defect the review did not find, caught while verifying the fixes**
+
+`redact` masks anything phone-shaped — a digit, then eight or more digits, dashes, dots, spaces or
+brackets, then a digit — and a UUID's hyphens count, so it matched **a quarter of all ids**:
+
+```
+f1dc8909-959d-4aca-ac72-782084c7af2c  ->  f1dc8909-959d-4aca-ac[phone]c7af2c
+```
+
+The audit page exists to say which row and which user, and it was destroying one id in four,
+including the `lead.merge` and `lead.import` rows that predate this work. It showed up as a
+one-in-four flake in the new reassignment check, which is the only reason it was found at all. An id
+now passes through whole and only the rest is redacted. `redact` itself is unchanged: in a log line a
+mangled id is untidy, here it destroyed the record — but anyone reusing it on an identifier should
+know (see [07-handover.md](07-handover.md) §9).
+
+**Verified**
+
+Three consecutive runs against a freshly migrated and seeded database: **ALL PASSED (158 checks)**
+and **21 RLS checks**, with lint, typecheck, mobile typecheck, 48 unit tests and the build clean. CI
+green on both jobs for #4 and #5.
+
+**Not done**
+
+- **No UI reads any of this.** The audit viewer and the user/role screens are B18 (Dev 3, S8); the
+  APIs behind them exist.
+- **No client acts on the wipe a role change triggers** — C8 (Dev 1, S6) is where the mobile and
+  desktop sides land. The server's half is done and the e2e suite walks it.
+- **The index on `audit_log` is built `concurrently`**, which needed `migrate.ts` to honour
+  `-- migrate:no-transaction` on a file's first line. Such a migration must be safe to re-run: a
+  failed concurrent build leaves an invalid index, and the statement uses `if not exists`.
