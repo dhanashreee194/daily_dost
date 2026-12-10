@@ -557,3 +557,29 @@ the 426 body, the `protocol` query parameter, `wipe`, and `reason: scope` on a c
 - **No client renders the `upgrade` state** the sync engine can now reach (B4, Dev 1).
 - **`change_log` grows by one row per note and message** when a lead is reassigned. Fine at demo size;
   A22 (compaction) should land before a tenant with real volume runs this.
+
+## S3 (part) — on `s3/a9-user-lifecycle`
+
+| Task | Owner | What landed |
+|---|---|---|
+| **A9** | Dev 2 | `POST /v1/admin/users` without a password creates an **invited** user and mails a link; `/{id}/invite` resends (only the newest link works); `/{id}/deactivate` (`{ wipe }`) and `/{id}/reactivate`. Public `POST /v1/auth/invite/accept` (sets the password and signs in), `/password/forgot` (always 202, same body, mail sent in the background, 5/min) and `/password/reset` (ends every session). Tokens are `<tenantId>.<id>.<secret>`, SHA-256 only, constant-time compare, single use, 7 days / 1 hour, in `user_tokens`. `common/mailer.ts`: a `log` transport (with `MAILER_OUTBOX_DIR`, the e2e suite reads links from it) and an `http` transport behind `MAILER_*`; production refuses `log`. Migration `0004` lets `password_hash` be null. You cannot deactivate yourself or the last active owner. The list shows `active` / `invited` / `deactivated`, last sign-in and any pending wipe. |
+
+**What the wipe needed that the handover did not say**
+
+The pull already answered `wipe: true`, but a deactivated user never reached it: the guard refused them first,
+and once their access token expired the refresh answered "reuse detected" (deactivation had revoked it) and
+said nothing about wiping. Now the guard lets a deactivated user with a pending wipe reach `GET /v1/sync/pull`
+and **only** that route, with no team scope, and both the guard's 401 and the refresh 401 carry
+`{ error: 'user_disabled', wipe }` — so a phone that was offline for a week still wipes when it comes back.
+The web client signs out and deletes its database on either signal.
+
+**Verified** — CI on the branch: typecheck, 28 unit tests (4 new for the mailer, 1 for the env rules), build, and
+`npm run test:e2e` → **ALL PASSED (170 checks)**, 38 of them new, plus the 18 RLS checks. The contract gains 5
+operations and an `AdminUser` schema, and the role column's enum is corrected to the real role names.
+
+**Not done**
+
+- **No screens yet.** The web app has no invite-accept or reset page at `/#/invite` and `/#/reset` (the links
+  point there), and no admin users screen (B18). Until then the flow is exercised through the API.
+- **A deactivated user's leads keep their owner.** Reassigning them is a separate admin action.
+- **The HTTP mail transport has not met a real provider** — it needs a relay URL and token from ops.
