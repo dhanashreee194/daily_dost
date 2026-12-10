@@ -22,9 +22,16 @@ interface AuditCursor {
 }
 
 const MAX_CURSOR_LENGTH = 512;
-const SENSITIVE_META_KEYS = new Set([
-  'password', 'secret', 'token', 'accesstoken', 'refreshtoken',
-  'deviceid', 'email', 'phone', 'ip', 'ipaddress',
+/**
+ * Secrets are dropped outright: nothing that could be replayed belongs in a record an owner reads.
+ *
+ * Identifiers are kept. An audit log that hides which device signed in, or which address an invite
+ * went to, cannot answer the question it exists for — and its reader is the workspace owner, who
+ * can already list every user and their email. Free text is still passed through `redact`, which
+ * masks an address or a number that found its way into a message.
+ */
+const SECRET_META_KEYS = new Set([
+  'password', 'secret', 'token', 'accesstoken', 'refreshtoken', 'apikey', 'authorization',
 ]);
 
 export function encodeAuditCursor(timestamp: string, id: number): string {
@@ -60,14 +67,24 @@ function encodeAuditCursorFromDecoded(decoded: string): string {
   return Buffer.from(decoded, 'utf8').toString('base64url');
 }
 
+/**
+ * An id is not free text, and `redact`'s phone pattern — a digit, then eight or more digits,
+ * spaces, dots, dashes or brackets, then a digit — matches a quarter of all UUIDs, because the
+ * hyphens count: `f1dc8909-959d-4aca-ac72-782084c7af2c` comes back as `f1dc8909-959d-4aca-ac[phone]c7af2c`.
+ * The audit page exists to say which row and which user, so an id is kept whole and only the rest
+ * is redacted. `redact` itself is left as it is: in a log line or an LLM prompt a mangled id is
+ * untidy, here it destroyed the record.
+ */
+const ID_VALUE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function sanitizeMetadata(value: unknown): unknown {
-  if (typeof value === 'string') return redact(value);
+  if (typeof value === 'string') return ID_VALUE.test(value) ? value : redact(value);
   if (Array.isArray(value)) return value.map(sanitizeMetadata);
   if (!value || typeof value !== 'object') return value;
 
   const out: Record<string, unknown> = {};
   for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-    if (SENSITIVE_META_KEYS.has(key.toLowerCase())) continue;
+    if (SECRET_META_KEYS.has(key.toLowerCase())) continue;
     out[key] = sanitizeMetadata(nested);
   }
   return out;
