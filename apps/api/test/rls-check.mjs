@@ -70,6 +70,9 @@ await (async () => {
     await c.query(
       `insert into leads(id,tenant_id,name,phone,owner_id) values($1,$2,'Probe Lead','+919000000000',$3)
        on conflict (id) do nothing`, [probeLead, other.id, u.id]);
+    await c.query(
+      `insert into audit_log(tenant_id,user_id,action,target,meta) values($1,$2,'probe.action','probe',$3)`,
+      [other.id, u.id, JSON.stringify({ probe: 'hidden' })]);
     await c.query('commit');
   } catch (e) { await c.query('rollback'); throw e; } finally { c.release(); }
 })();
@@ -81,6 +84,8 @@ await asTenant(demo.id, async (c) => {
   ok(!leads.some((l) => l.id === probeLead), "the other tenant's lead is not among them");
   const users = (await c.query('select email from users')).rows;
   ok(!users.some((u) => u.email === 'probe@rls.test'), "and neither is the other tenant's user");
+  const audits = (await c.query('select action, target, meta from audit_log')).rows;
+  ok(!audits.some((a) => a.action === 'probe.action'), "the other tenant's audit log is not among the rows");
 });
 
 console.log('# the same query with no tenant set at all');
@@ -119,6 +124,7 @@ await (async () => {
   try {
     await c.query('begin');
     await c.query(`select set_config('app.tenant_id', $1, true)`, [other.id]);
+    await c.query('delete from audit_log where tenant_id = $1', [other.id]);
     await c.query('delete from leads where tenant_id = $1', [other.id]);
     await c.query('delete from users where tenant_id = $1', [other.id]);
     await c.query('commit');

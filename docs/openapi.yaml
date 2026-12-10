@@ -570,6 +570,40 @@ paths:
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /v1/admin/audit:
+    get:
+      tags: [admin]
+      summary: Read workspace audit records. Requires `audit:read`.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 512 }, description: Opaque keyset cursor from the previous page. }
+      responses:
+        '200':
+          description: One page of tenant audit records.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor, hasMore]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, action, timestamp]
+                      properties:
+                        id: { type: integer }
+                        actorId: { type: string, nullable: true, format: uuid }
+                        action: { type: string }
+                        target: { type: string, nullable: true }
+                        metadata: { type: object, nullable: true, additionalProperties: true }
+                        timestamp: { type: string }
+                  nextCursor: { type: string, nullable: true }
+                  hasMore: { type: boolean }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   /webhooks/whatsapp:
     get:
       tags: [whatsapp]

@@ -122,6 +122,23 @@ console.log('# phone numbers in E.164 (A14)');
 console.log('# REST + auth');
 const rest = await j('/v1/records/leads', { token: users.exec1.accessToken });
 ok(rest.status === 200 && Array.isArray(rest.body.items) && rest.body.items.every((l) => l.ownerId === users.exec1.user.id), 'REST list is a page, scoped to own leads');
+{
+  const audit = await j('/v1/admin/audit?limit=2', { token: users.owner.accessToken });
+  ok(audit.status === 200 && Array.isArray(audit.body.items) && typeof audit.body.hasMore === 'boolean',
+    'owner can read a paginated tenant audit page');
+  ok((await j('/v1/admin/audit?limit=201', { token: users.owner.accessToken })).status === 400,
+    'audit limit outside 1–200 is rejected');
+  ok((await j('/v1/admin/audit?cursor=not-valid', { token: users.owner.accessToken })).status === 400,
+    'malformed audit cursor is rejected');
+  ok((await j('/v1/admin/audit', { token: users.viewer.accessToken })).status === 403,
+    'viewer cannot read the audit log');
+  ok((await j('/v1/admin/audit', { token: users.exec1.accessToken })).status === 403,
+    'sales exec cannot read the audit log');
+  if (audit.status === 200 && audit.body.nextCursor) {
+    const next = await j(`/v1/admin/audit?limit=2&cursor=${encodeURIComponent(audit.body.nextCursor)}`, { token: users.owner.accessToken });
+    ok(next.status === 200 && Array.isArray(next.body.items), 'a valid audit cursor returns the next page');
+  }
+}
 ok((await j('/v1/admin/users', { token: users.exec1.accessToken })).status === 403, 'exec cannot list users (RBAC)');
 ok((await j('/v1/admin/users', { token: users.owner.accessToken })).status === 200, 'owner can list users');
 ok((await j('/v1/sync/pull')).status === 401, 'no token => 401');
