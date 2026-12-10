@@ -652,3 +652,25 @@ operations and an `AdminUser` schema, and the role column's enum is corrected to
   point there), and no admin users screen (B18). Until then the flow is exercised through the API.
 - **A deactivated user's leads keep their owner.** Reassigning them is a separate admin action.
 - **The HTTP mail transport has not met a real provider** — it needs a relay URL and token from ops.
+
+## S3 (part) — on `s3/c2-mobile-auth` (stacked on A9)
+
+| Task | Owner | What landed |
+|---|---|---|
+| **C2** | Dev 2 | `apps/mobile/src/app/session.ts`: `getToken()` ported from the web — refresh 60 s before expiry, one refresh in flight, the rotated refresh token written to SecureStore **before** the new access token is used, session ended on 401. The access token is held in memory only. `offlineSessionDays` from the login response becomes `offlineUntil`; past it the app shows "Connect to continue" until a refresh succeeds. App lock (`app/lock.ts`, `features/auth/LockScreen.tsx`): `expo-local-authentication` with the phone's passcode as fallback, or an app PIN chosen right after sign-in on a phone with no screen lock; state in SecureStore so a force-quit comes back locked; background re-lock delay on the You tab (immediately / 1 / 5 / 15 min, default 1). Five wrong PINs sign out and clear the data. A9's wipe, from the pull or a refresh 401, signs out and deletes the SQLite file. |
+
+**Also fixed** — the You tab said signing out clears the phone's copy; it did not. Sign-out now deletes the database.
+A session the server merely refused (after a password reset, say) keeps it, so unsynced work survives.
+
+**Verified** — CI's mobile job typechecks the app against the shared packages and resolves the Expo config with
+the new plugin. **Not run on a device or emulator**: the lock, biometrics and the SQLite delete need a real
+phone, which this work did not have.
+
+**Not done**
+
+- **`apps/mobile/package-lock.json` does not list `expo-local-authentication`.** It could not be regenerated
+  without registry access; CI's `npm ci || npm install` fallback covers it. Run `npm run mobile:install` and
+  commit the lockfile.
+- **C3 (SQLCipher)** is still open: the database is deleted on wipe but not encrypted at rest.
+- **The app PIN is kept in SecureStore as typed**, not hashed: the Keystore/Keychain encrypts it, and hashing a
+  4–8 digit PIN adds little. Revisit if it ever leaves SecureStore.
