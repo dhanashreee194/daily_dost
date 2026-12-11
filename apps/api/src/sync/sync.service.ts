@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import {
   MIN_SYNC_PROTOCOL, SYNC_ENTITIES, SYNC_PROTOCOL, applyPatchLww, camelToSnake, can, canOnRow, isReadOnlyEntity, parseHlc, uuidv7, visibleOwnerIds,
@@ -286,20 +286,48 @@ export class SyncService {
     // A19: a client too old to merge safely is stopped here too, not only on push. Letting it
     // pull and then refusing its writes is the worst of both: it shows data it cannot save.
     if (!protocolOk(protocol)) throw new UpgradeRequired(protocol);
-    limit = Math.min(Math.max(limit || 500, 1), 1000);
+    if (!Number.isSafeInteger(cursor) || cursor < 0) {
+      throw new BadRequestException({ error: 'validation_failed', message: 'invalid cursor' });
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000) {
+      throw new BadRequestException({ error: 'validation_failed', message: 'invalid limit' });
+    }
     return this.db.tx(tenantId, async (c) => {
       // A9: a remote wipe outranks everything else this device was about to receive.
       const me = (await c.query(`select wipe_requested_at from users where id = $1`, [actor.id])).rows[0];
-      if (me?.wipe_requested_at) {
-        // Clear it as it goes out. Only an active user reaches pull — the guard turns away anyone
-        // deactivated — so the flag here belongs to someone who must be able to sync again once
-        // their device has dropped what it held (a role change, A11). Leaving it set would wipe
-        // them on every pull and they would never receive a row.
-        await c.query(`update users set wipe_requested_at = null where id = $1`, [actor.id]);
-        return { changes: [], nextCursor: cursor, hasMore: false, wipe: true, protocol: SYNC_PROTOCOL, serverTime: new Date().toISOString() };
-      }
-      const log = (await c.query(
-        `select seq, entity, row_id, owner_before from change_log where seq > $1 order by seq limit $2`, [cursor, limit])).rows;
+
+    if (me?.wipe_requested_at) {
+        // Clear it as it goes out. Only an active user reaches pull.
+        // Leaving it set would wipe them on every pull.
+        await c.query(
+        `update users set wipe_requested_at = null where id = $1`,
+        [actor.id],
+        );
+
+      return {
+        changes: [],
+        nextCursor: cursor,
+        hasMore: false,
+        wipe: true,
+        protocol: SYNC_PROTOCOL,
+        serverTime: new Date().toISOString(),
+      };
+    }
+
+    const logPage = (
+      await c.query(
+        `select seq, entity, row_id, owner_before
+        from change_log
+        where seq > $1
+        order by seq
+        limit $2`,
+        [cursor, limit + 1],
+      )
+    ).rows;
+
+const hasMore = logPage.length > limit;
+const log = hasMore ? logPage.slice(0, limit) : logPage;
+
       if (!log.length) return { changes: [], nextCursor: cursor, hasMore: false, protocol: SYNC_PROTOCOL, serverTime: new Date().toISOString() };
 
       const latest = new Map<string, any>();            // current state is sent once per row
@@ -341,7 +369,7 @@ export class SyncService {
         }
       }
       return {
-        changes, nextCursor: log[log.length - 1].seq as number, hasMore: log.length === limit,
+        changes, nextCursor: log[log.length - 1].seq as number, hasMore,
         protocol: SYNC_PROTOCOL, serverTime: new Date().toISOString(),
       };
     });
