@@ -28,6 +28,45 @@ export class SqliteAdapter implements StorageAdapter {
   async putRow(e: string, row: SyncRow) {
     await this.db.runAsync('INSERT OR REPLACE INTO rows(entity,id,json) VALUES(?,?,?)', e, row.id, JSON.stringify(row));
   }
+  async putRows(e: string, rows: SyncRow[]) {
+    if (!rows.length) return;
+    await this.db.withExclusiveTransactionAsync(async (transaction) => {
+      for (const row of rows) {
+        await transaction.runAsync(
+          'INSERT OR REPLACE INTO rows(entity,id,json) VALUES(?,?,?)',
+          e,
+          row.id,
+          JSON.stringify(row),
+        );
+      }
+    });
+  }
+  async applyPageChanges(
+    upserts: { entity: string; row: SyncRow }[],
+    deletions: { entity: string; id: string }[],
+  ) {
+    if (!upserts.length && !deletions.length) return;
+    await this.db.withExclusiveTransactionAsync(async (transaction) => {
+      for (const { entity, id } of deletions) {
+        await transaction.runAsync('DELETE FROM rows WHERE entity=? AND id=?', entity, id);
+      }
+      for (const { entity, row } of upserts) {
+        await transaction.runAsync(
+          'INSERT OR REPLACE INTO rows(entity,id,json) VALUES(?,?,?)',
+          entity,
+          row.id,
+          JSON.stringify(row),
+        );
+      }
+    });
+  }
+  async clearLocalData() {
+    await this.db.withExclusiveTransactionAsync(async (transaction) => {
+      await transaction.runAsync('DELETE FROM rows');
+      await transaction.runAsync('DELETE FROM outbox');
+      await transaction.runAsync('DELETE FROM meta');
+    });
+  }
   async deleteRow(e: string, id: string) { await this.db.runAsync('DELETE FROM rows WHERE entity=? AND id=?', e, id); }
   async listRows(e: string) {
     return (await this.db.getAllAsync<{ json: string }>('SELECT json FROM rows WHERE entity=?', e)).map((r) => JSON.parse(r.json) as SyncRow);
