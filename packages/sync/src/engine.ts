@@ -27,6 +27,10 @@ export interface Transport {
   pull(cursor: number, limit: number): Promise<PullResponse>;
 }
 
+export interface SyncEngineOptions {
+  pullPageSize?: number;
+}
+
 /** `upgrade` is terminal: syncing stops until the app itself is updated. */
 export type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error' | 'upgrade' | 'wiped';
 export interface SyncProgress {
@@ -55,13 +59,19 @@ export class SyncEngine {
   private running: Promise<void> | null = null;
   private storageQueue: Promise<void> = Promise.resolve();
   private ready: Promise<void>;
+  private readonly pullPageSize: number;
 
   constructor(
     private readonly storage: StorageAdapter,
     private readonly transport: Transport,
     private readonly deviceId: string,
     private readonly events: SyncEvents = {},
+    options: SyncEngineOptions = {},
   ) {
+    this.pullPageSize = options.pullPageSize ?? 500;
+    if (!Number.isInteger(this.pullPageSize) || this.pullPageSize < 1 || this.pullPageSize > 1000) {
+      throw new RangeError('pullPageSize must be an integer between 1 and 1000');
+    }
     this.ready = this.init();
   }
 
@@ -185,7 +195,7 @@ export class SyncEngine {
     try {
       if (initial) reportProgress('started');
       for (;;) {
-        const res = await this.transport.pull(cursor, 500);
+        const res = await this.transport.pull(cursor, this.pullPageSize);
         if (res.wipe) {
           this.wiping = true;
           try {

@@ -96,6 +96,24 @@ describe('SyncEngine', () => {
     expect(await adapter.metaGet('initialSyncCompleted')).toBe('true');
   });
 
+  it('uses the configured pull page size and preserves the 500 default', async () => {
+    const adapter = new MemoryAdapter();
+    const limits: number[] = [];
+    const transport: Transport = {
+      async push() { return { results: [], serverTime: '' }; },
+      async pull(cursor, limit) {
+        limits.push(limit);
+        return { changes: [], nextCursor: cursor, hasMore: false };
+      },
+    };
+
+    await new SyncEngine(adapter, transport, 'default').sync();
+    await new SyncEngine(adapter, transport, 'large-page', {}, { pullPageSize: 1000 }).sync();
+
+    expect(limits).toEqual([500, 1000]);
+    expect(() => new SyncEngine(adapter, transport, 'invalid', {}, { pullPageSize: 1001 })).toThrow(RangeError);
+  });
+
   it('does not repeat initial-sync reporting after an empty initial sync', async () => {
     const adapter = new MemoryAdapter();
     const progress: SyncProgress[] = [];
