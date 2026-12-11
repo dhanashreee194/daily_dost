@@ -7,6 +7,11 @@ import {
 export interface StorageAdapter {
   getRow(entity: string, id: string): Promise<SyncRow | undefined>;
   putRow(entity: string, row: SyncRow): Promise<void>;
+  putRows(entity: string, rows: SyncRow[]): Promise<void>;
+  applyPageChanges(
+    upserts: { entity: string; row: SyncRow }[],
+    deletions: { entity: string; id: string }[],
+  ): Promise<void>;
   deleteRow(entity: string, id: string): Promise<void>;
   listRows(entity: string): Promise<SyncRow[]>;
   outboxAdd(m: Mutation): Promise<void>;
@@ -132,17 +137,35 @@ export class SyncEngine {
       if (res.wipe) { this.events.onWipe?.(); return; }
       const pending = await this.storage.outboxAll();
       const touched = new Set<string>();
+      const staged = new Map<string, { entity: string; id: string; row: SyncRow | undefined }>();
       for (const ch of res.changes) {
         touched.add(ch.entity);
-        if (ch.deleted) { await this.storage.deleteRow(ch.entity, ch.row.id); continue; }
-        const local = await this.storage.getRow(ch.entity, ch.row.id);
+        const key = JSON.stringify([ch.entity, ch.row.id]);
+        const prior = staged.get(key);
+        if (ch.deleted) {
+          staged.set(key, { entity: ch.entity, id: ch.row.id, row: undefined });
+          continue;
+        }
+        const local = prior ? prior.row : await this.storage.getRow(ch.entity, ch.row.id);
         let merged = local ? mergeRows(local, ch.row) : ch.row;
         // keep un-pushed local edits on top of what we just pulled
         for (const m of pending) {
           if (m.entity === ch.entity && m.rowId === ch.row.id && m.patch) merged = applyPatchLww(merged, m.patch, m.hlc);
         }
-        await this.storage.putRow(ch.entity, merged);
+        staged.set(key, { entity: ch.entity, id: ch.row.id, row: merged });
       }
+
+      const deletions: { entity: string; id: string }[] = [];
+      const upserts: { entity: string; row: SyncRow }[] = [];
+      for (const item of staged.values()) {
+        if (item.row) {
+          upserts.push({ entity: item.entity, row: item.row });
+        } else {
+          deletions.push({ entity: item.entity, id: item.id });
+        }
+      }
+      await this.storage.applyPageChanges(upserts, deletions);
+
       cursor = res.nextCursor;
       await this.storage.metaSet('cursor', String(cursor));
       touched.forEach((e) => this.events.onChange?.(e));

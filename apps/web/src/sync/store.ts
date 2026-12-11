@@ -21,6 +21,22 @@ export class DexieAdapter implements StorageAdapter {
   constructor(readonly db: CrmDb) {}
   async getRow(e: string, id: string) { return (await this.db.rows.get([e, id]))?.row; }
   async putRow(e: string, row: SyncRow) { await this.db.rows.put({ entity: e, id: row.id, row }); }
+  async putRows(e: string, rows: SyncRow[]) {
+    await this.db.rows.bulkPut(rows.map((row) => ({ entity: e, id: row.id, row })));
+  }
+  async applyPageChanges(
+    upserts: { entity: string; row: SyncRow }[],
+    deletions: { entity: string; id: string }[],
+  ) {
+    await this.db.transaction('rw', this.db.rows, async () => {
+      if (deletions.length) {
+        await this.db.rows.bulkDelete(deletions.map(({ entity, id }) => [entity, id]));
+      }
+      if (upserts.length) {
+        await this.db.rows.bulkPut(upserts.map(({ entity, row }) => ({ entity, id: row.id, row })));
+      }
+    });
+  }
   async deleteRow(e: string, id: string) { await this.db.rows.delete([e, id]); }
   async listRows(e: string) { return (await this.db.rows.where('entity').equals(e).toArray()).map((r) => r.row); }
   async outboxAdd(m: Mutation) { await this.db.outbox.put(m); }
