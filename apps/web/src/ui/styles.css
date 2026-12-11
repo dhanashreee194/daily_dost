@@ -94,6 +94,7 @@ textarea{min-height:70px}
 .bubble small{display:block;color:var(--muted);font-size:11px}
 
 .syncbar{display:flex;gap:var(--s2);align-items:center;font-size:var(--t-xs);color:var(--muted)}
+.sync-progress{font-size:var(--t-xs);color:var(--muted)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
 .dot.idle{background:var(--ok)}
 .dot.syncing{background:var(--warn)}

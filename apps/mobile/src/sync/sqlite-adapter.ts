@@ -60,6 +60,13 @@ export class SqliteAdapter implements StorageAdapter {
       }
     });
   }
+  async clearLocalData() {
+    await this.db.withExclusiveTransactionAsync(async (transaction) => {
+      await transaction.runAsync('DELETE FROM rows');
+      await transaction.runAsync('DELETE FROM outbox');
+      await transaction.runAsync('DELETE FROM meta');
+    });
+  }
   async deleteRow(e: string, id: string) { await this.db.runAsync('DELETE FROM rows WHERE entity=? AND id=?', e, id); }
   async listRows(e: string) {
     return (await this.db.getAllAsync<{ json: string }>('SELECT json FROM rows WHERE entity=?', e)).map((r) => JSON.parse(r.json) as SyncRow);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SyncRow } from '@simplecrm/shared';
-import { HttpTransport, SyncEngine, type SyncStatus } from '@simplecrm/sync';
+import { HttpTransport, SyncEngine, type SyncProgress, type SyncStatus } from '@simplecrm/sync';
 import { BASE, accessTokenOf, type Sess } from '../app/session';
 import { SqliteAdapter } from './sqlite-adapter';
 
@@ -16,6 +16,7 @@ export function useSyncEngine(sess: Sess) {
   const store = useRef<SqliteAdapter | null>(null);
   const sessRef = useRef(sess); sessRef.current = sess;
   const [status, setStatus] = useState<{ s: SyncStatus; p: number }>({ s: 'idle', p: 0 });
+  const [progress, setProgress] = useState<SyncProgress | null>(null);
   const [rows, setRows] = useState<Record<string, SyncRow[]>>({});
   const [ready, setReady] = useState(false);
 
@@ -35,7 +36,12 @@ export function useSyncEngine(sess: Sess) {
       // NOTE: C2 adds refresh-token rotation here, as apps/web/src/app/session.ts does.
       const transport = new HttpTransport(BASE, async () => accessTokenOf(sessRef.current));
       engine.current = new SyncEngine(adapter, transport, `mobile-${sess.user.id}`, {
-        onStatus: (s, p) => setStatus({ s, p }),
+        onStatus: (s, p) => {
+          setStatus({ s, p });
+          if (s === 'syncing') setProgress(null);
+        },
+        onProgress: setProgress,
+        onWipe: () => setRows({}),
         onChange: () => void reloadAll(),
       });
       await reloadAll();
@@ -48,6 +54,7 @@ export function useSyncEngine(sess: Sess) {
   return {
     ready,
     status,
+    progress,
     rowsOf: <T extends SyncRow>(entity: string) => (rows[entity] ?? []) as T[],
     sync: () => engine.current?.sync().catch(() => undefined),
     create: (entity: string, data: Record<string, unknown>) => engine.current!.create(entity, data),

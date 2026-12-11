@@ -21,6 +21,11 @@ export class MemoryAdapter implements StorageAdapter {
     for (const { entity, row } of upserts) nextRows.set(this.k(entity, row.id), row);
     this.rows = nextRows;
   }
+  async clearLocalData() {
+    this.rows.clear();
+    this.outbox = [];
+    this.meta.clear();
+  }
   async deleteRow(e: string, id: string) { this.rows.delete(this.k(e, id)); }
   async listRows(e: string) { return [...this.rows].filter(([k]) => k.startsWith(e + ':')).map(([, v]) => v); }
   async outboxAdd(m: Mutation) { this.outbox.push(m); }
