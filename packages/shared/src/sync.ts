@@ -28,6 +28,8 @@ export interface Mutation {
   op: 'upsert' | 'delete';
   patch?: Record<string, unknown>;
   hlc: string;
+  /** Field clocks observed by the client when it created this mutation. */
+  baseClocks?: Record<string, string | null>;
 }
 
 export interface PushRequest {
@@ -45,6 +47,23 @@ export interface MutationResult {
 export interface PushResponse {
   results: MutationResult[];
   serverTime: string;
+}
+
+export interface ConflictRecord {
+  id: string;
+  entity: string;
+  rowId: string;
+  field: string;
+  losingValue: unknown;
+  losingActorId: string | null;
+  losingHlc: string;
+  timestamp: string;
+}
+
+export interface ConflictPage {
+  items: ConflictRecord[];
+  nextCursor: string | null;
+  hasMore: boolean;
 }
 
 export interface PulledChange {

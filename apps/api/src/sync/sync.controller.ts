@@ -13,7 +13,18 @@ const pushSchema = z.object({
     op: z.enum(['upsert', 'delete']),
     patch: z.record(z.unknown()).optional(),
     hlc: z.string().regex(/^\d{13}-\d{4}-.+$/),
+    baseClocks: z.record(z.union([
+      z.string().regex(/^\d{13}-\d{4}-.+$/),
+      z.null(),
+    ])).optional(),
   })).max(200),
+});
+
+export const conflictsQuerySchema = z.object({
+  limit: z.string().regex(/^[1-9]\d*$/, 'invalid limit').optional()
+    .transform((v) => v === undefined ? 50 : Number(v))
+    .pipe(z.number().safe().int().min(1).max(200)),
+  cursor: z.string().max(512).optional(),
 });
 
 export const pullQuerySchema = z.object({
@@ -34,6 +45,16 @@ export class SyncController {
     const req = pushSchema.parse(body);
     try { return await this.sync.push(ctx.tenantId, ctx.actor, req); }
     catch (e) { throw asHttp(e); }
+  }
+
+  @Get('conflicts')
+  async conflicts(
+    @Ctx() ctx: RequestCtx,
+    @Query('limit') limit?: string,
+    @Query('cursor') cursor?: string,
+  ) {
+    const query = conflictsQuerySchema.parse({ limit, cursor });
+    return this.sync.listConflicts(ctx.tenantId, ctx.actor, query.limit, query.cursor);
   }
 
   /**
