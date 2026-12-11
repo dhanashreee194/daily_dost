@@ -56,9 +56,12 @@ export class SyncEngine {
     await this.ready;
     const hlc = this.hlc.next();
     const current = (await this.storage.getRow(entity, rowId)) ?? { id: rowId, _clocks: {} };
+    const baseClocks = Object.fromEntries(
+      Object.keys(patch).map((field) => [field, current._clocks[field] ?? null]),
+    );
     const next = applyPatchLww(current, patch, hlc);
     await this.storage.putRow(entity, next);
-    await this.storage.outboxAdd({ id: uuidv7(), entity, rowId, op: 'upsert', patch, hlc });
+    await this.storage.outboxAdd({ id: uuidv7(), entity, rowId, op: 'upsert', patch, hlc, baseClocks });
     await this.storage.metaSet('hlc', this.hlc.last);
     this.events.onChange?.(entity);
     void this.sync().catch(() => undefined);

@@ -15,6 +15,11 @@ const hlc = (node) => `${String(Date.now()).padStart(13, '0')}-${String(ctr++).p
 const push = (token, mutations) => j('/v1/sync/push', { token, method: 'POST', body: { protocol: 1, deviceId: 'smoke', mutations } });
 const pull = async (token, cursor = 0) => (await j(`/v1/sync/pull?cursor=${cursor}&limit=1000`, { token })).body;
 const mut = (entity, rowId, patch, node = 'smoke') => ({ id: randomUUID(), entity, rowId, op: 'upsert', patch, hlc: hlc(node) });
+const basedMut = (entity, rowId, patch, clock, baseClocks) => ({
+  ...mut(entity, rowId, patch),
+  hlc: clock,
+  baseClocks,
+});
 
 const users = {};
 for (const u of ['owner', 'manager', 'exec1', 'exec2', 'marketing', 'viewer']) users[u] = await login(u);
@@ -62,6 +67,85 @@ await push(users.exec1.accessToken, [{ id: randomUUID(), entity: 'leads', rowId:
 const mgrPull = await pull(users.manager.accessToken);
 const merged = mgrPull.changes.find((c) => c.row.id === e1Lead.id).row;
 ok(merged.note === 'newer' && merged.temp === 'Cold', 'older note loses, different field still merges');
+
+console.log('# A21 causal conflicts and read-only feed');
+{
+  const rowId = randomUUID();
+  const now = Date.now();
+  const createClock = `${String(now).padStart(13, '0')}-0000-device-create`;
+  const sequentialClock = `${String(now + 1).padStart(13, '0')}-0000-device-manager`;
+  const winnerClock = `${String(now + 2).padStart(13, '0')}-0000-device-exec`;
+  const loserClock = `${String(now + 1).padStart(13, '0')}-0001-device-manager`;
+  const create = basedMut('leads', rowId, { name: 'A21 conflict lead', email: 'initial@example.test' }, createClock, {
+    name: null, email: null,
+  });
+  const invalidBase = { ...mut('leads', rowId, { email: 'invalid@example.test' }), baseClocks: { email: 'bad' } };
+  ok((await push(users.exec1.accessToken, [invalidBase])).status === 400, 'malformed base clocks are rejected');
+  r = await push(users.exec1.accessToken, [create]);
+  ok(r.body.results[0].status === 'applied', 'conflict test lead is created');
+  const initialRow = (await pull(users.exec1.accessToken)).changes.find((c) => c.row.id === rowId).row;
+  const observedEmailClock = initialRow._clocks.email;
+
+  const sequential = basedMut('leads', rowId, { email: 'sequential@example.test' }, sequentialClock, {
+    email: observedEmailClock,
+  });
+  r = await push(users.manager.accessToken, [sequential]);
+  ok(r.body.results[0].status === 'applied', 'edit based on latest clock is accepted');
+
+  const incomingWinner = basedMut('leads', rowId, { email: 'winner@example.test' }, winnerClock, {
+    email: observedEmailClock,
+  });
+  r = await push(users.exec1.accessToken, [incomingWinner]);
+  ok(r.body.results[0].status === 'applied', 'stale-base incoming winner is accepted');
+
+  const incomingLoser = basedMut('leads', rowId, { email: 'loser@example.test' }, loserClock, {
+    email: observedEmailClock,
+  });
+  r = await push(users.manager.accessToken, [incomingLoser]);
+  ok(r.body.results[0].status === 'applied', 'stale-base incoming loser is handled without changing push contract');
+  r = await push(users.manager.accessToken, [incomingLoser]);
+  ok(r.body.results[0].status === 'duplicate', 'duplicate mutation does not create another conflict');
+  const forbidden = basedMut('leads', rowId, { email: 'forbidden@example.test' },
+    `${String(now + 3).padStart(13, '0')}-0000-device-exec2`, { email: observedEmailClock });
+  r = await push(users.exec2.accessToken, [forbidden]);
+  ok(r.body.results[0].reason === 'forbidden', 'unauthorized row edit is rejected before recording a conflict');
+
+  const collectConflicts = async (token) => {
+    let page = await j('/v1/sync/conflicts?limit=200', { token });
+    const items = [...(page.body.items ?? [])];
+    while (page.body.hasMore) {
+      page = await j(`/v1/sync/conflicts?limit=200&cursor=${encodeURIComponent(page.body.nextCursor)}`, { token });
+      items.push(...(page.body.items ?? []));
+    }
+    return items;
+  };
+  const ownerConflicts = (await collectConflicts(users.owner.accessToken)).filter((c) => c.rowId === rowId);
+  ok(ownerConflicts.length === 2, 'one losing value is retained for each stale-base overwrite');
+  const finalRow = (await pull(users.exec1.accessToken)).changes.find((c) => c.row.id === rowId).row;
+  ok(finalRow.email === 'winner@example.test', 'LWW winner remains the stored value');
+  const firstPage = await j('/v1/sync/conflicts?limit=1', { token: users.owner.accessToken });
+  ok(firstPage.body.items.length === 1 && firstPage.body.hasMore && firstPage.body.nextCursor,
+    'conflicts feed uses keyset pagination');
+  const displaced = ownerConflicts.find((c) => c.losingValue === 'sequential@example.test');
+  const rejected = ownerConflicts.find((c) => c.losingValue === 'loser@example.test');
+  ok(displaced?.losingActorId === users.manager.user.id && displaced.losingHlc === sequentialClock,
+    'incoming winner records the displaced value, its actor and its HLC');
+  ok(rejected?.losingActorId === users.manager.user.id && rejected.losingHlc === loserClock,
+    'incoming loser records the rejected value, its actor and its HLC');
+  ok(ownerConflicts.every((c) => Number.isFinite(Date.parse(c.timestamp))),
+    'conflict entries include server timestamps');
+
+  const viewerConflicts = (await collectConflicts(users.viewer.accessToken)).filter((c) => c.rowId === rowId);
+  ok(viewerConflicts.length === 2 && viewerConflicts.every((c) => c.losingValue === '[email]'),
+    'viewer conflict feed masks losing email values');
+  const exec2Conflicts = (await collectConflicts(users.exec2.accessToken)).filter((c) => c.rowId === rowId);
+  ok(exec2Conflicts.length === 0, 'conflict feed respects current row ownership');
+  ok((await j('/v1/sync/conflicts?limit=201', { token: users.owner.accessToken })).status === 400,
+    'conflict feed rejects out-of-range page sizes');
+  ok((await j('/v1/sync/conflicts?cursor=bad!', { token: users.owner.accessToken })).status === 400,
+    'conflict feed rejects malformed cursors');
+  ok((await j('/v1/sync/conflicts')).status === 401, 'conflict feed requires authentication');
+}
 
 console.log('# offline-created rows + reassign visibility');
 const cursor = mgrPull.nextCursor; const c1 = (await pull(users.exec1.accessToken)).nextCursor;
