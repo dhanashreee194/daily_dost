@@ -28,8 +28,15 @@ ok(count('owner', 'leads') === 5, 'owner sees all 5 leads');
 ok(count('manager', 'leads') === 5, 'manager sees team leads (5)');
 ok(count('exec1', 'leads') === 3 && count('exec2', 'leads') === 2, 'execs see only own leads (3 / 2)');
 ok(count('viewer', 'leads') === 5 && count('viewer', 'tasks') === 0, 'viewer reads leads, no tasks');
-ok(pulls.viewer.changes.filter((c) => c.entity === 'leads').every((c) => c.row.phone === '[phone]' && c.row.email === '[email]' || c.row.phone === '[phone]' && c.row.email == null),
-  'viewer sync pull masks lead phone and email');
+{
+  // Only rows that carry the field can be masked: a tombstone is `{id,_clocks}` and a lead saved
+  // without a phone has no phone key at all. Asserting over those would fail on correct behaviour.
+  const seen = pulls.viewer.changes.filter((c) => c.entity === 'leads' && !c.deleted);
+  const withPhone = seen.filter((c) => c.row.phone !== undefined);
+  const withEmail = seen.filter((c) => c.row.email !== undefined);
+  ok(withPhone.length > 0 && withPhone.every((c) => c.row.phone === '[phone]')
+    && withEmail.every((c) => c.row.email === '[email]'), 'viewer sync pull masks lead phone and email');
+}
 ok(count('exec1', 'tasks') === 3, 'exec sees only own tasks');
 
 console.log('# write permissions');
@@ -362,6 +369,7 @@ console.log('# role x endpoint matrix (A29)');
     ['DELETE /v1/records/leads/:id',    'y - - - -', { m: 'DELETE', p: `/v1/records/leads/${nowhere}`, deny: 'reason' }],
     ['POST   /v1/leads/dedupe-check',   'y y y - -', { m: 'POST',  p: '/v1/leads/dedupe-check', b: { phone: '+919000000001' } }],
     ['GET    /v1/admin/audit',          'y - - - -', { m: 'GET',   p: '/v1/admin/audit?limit=1' }],
+    ['PATCH  /v1/admin/users/:id/role', 'y - - - -', { m: 'PATCH', p: `/v1/admin/users/${nowhere}/role`, b: { role: 'viewer' } }],
     ['POST   /v1/leads/:id/merge',      'y y y - -', { m: 'POST',  p: `/v1/leads/${nowhere}/merge`, b: { duplicateId: randomUUID() } }],
     ['POST   /v1/leads/import',         'y y y - -', { m: 'POST',  p: '/v1/leads/import', b: { csv: 'x', mapping: {} } }],
     ['GET    /v1/leads/export',         'y y - y -', { m: 'GET',   p: '/v1/leads/export' }],
@@ -472,6 +480,50 @@ console.log('# keyset pagination, filter, sort and search (A30)');
   const mine = await j('/v1/records/leads?limit=200', { token: users.exec1.accessToken });
   ok(mine.body.items.every((l) => l.ownerId === users.exec1.user.id), 'a page is scoped exactly like a pull');
   ok((await j('/v1/records/tasks?limit=5', { token: users.viewer.accessToken })).status === 404, 'no read permission: the entity is not revealed');
+}
+
+console.log('# the audit log records what people ask about afterwards (A6)');
+{
+  const probeLead = randomUUID();
+  await push(users.exec1.accessToken, [mut('leads', probeLead, { name: 'Audit Probe', stage: 'New', temp: 'Warm', valueMinor: 0, currency: 'INR', tags: [], waOptIn: false, ownerId: users.exec1.user.id })]);
+  await push(users.manager.accessToken, [mut('leads', probeLead, { ownerId: users.exec2.user.id })]);
+  await push(users.owner.accessToken, [{ id: randomUUID(), entity: 'leads', rowId: probeLead, op: 'delete', hlc: hlc('smoke') }]);
+
+  const page = await j('/v1/admin/audit?limit=200', { token: users.owner.accessToken });
+  const forProbe = (page.body.items ?? []).filter((a) => a.target === probeLead);
+  ok(forProbe.some((a) => a.action === 'lead.reassign' && a.metadata?.from === users.exec1.user.id && a.metadata?.to === users.exec2.user.id),
+    'a reassignment is on the record, naming both owners');
+  ok(forProbe.some((a) => a.action === 'lead.delete'), 'so is a delete');
+  ok((page.body.items ?? []).some((a) => a.action === 'login' && a.metadata?.deviceId === 'smoke'),
+    'and a login still says which device it came from');
+}
+
+console.log('# a role change is audited, and the device starts over (A6 + A11)');
+{
+  const probe = users.exec2;
+  const demote = await j(`/v1/admin/users/${probe.user.id}/role`, { token: users.owner.accessToken, method: 'PATCH', body: { role: 'viewer' } });
+  ok(demote.status === 200 && demote.body.changed === true, 'the owner demotes an exec to viewer');
+  ok((await j(`/v1/admin/users/${probe.user.id}/role`, { token: users.exec1.accessToken, method: 'PATCH', body: { role: 'owner' } })).status === 403,
+    'a sales exec cannot hand out roles');
+
+  const audit = await j('/v1/admin/audit?limit=50', { token: users.owner.accessToken });
+  ok((audit.body.items ?? []).some((a) => a.action === 'user.role_change' && a.target === probe.user.id
+    && a.metadata?.from === 'sales_exec' && a.metadata?.to === 'viewer'), 'the change is on the record, from and to');
+
+  // A11 is applied as rows leave the server, so the rows already on the device have to go.
+  const wiped = await j('/v1/sync/pull?cursor=0&limit=50', { token: probe.accessToken });
+  ok(wiped.status === 200 && wiped.body.wipe === true && wiped.body.changes.length === 0,
+    'their next pull tells the device to drop what it holds');
+  const again = await pull(probe.accessToken);
+  ok(!again.wipe && again.changes.some((c) => c.entity === 'leads'), 'the pull after that re-sends the data');
+  const leads = again.changes.filter((c) => c.entity === 'leads' && !c.deleted && c.row.phone !== undefined);
+  ok(leads.length > 0 && leads.every((c) => c.row.phone === '[phone]'), 'this time with the contact details masked');
+
+  const restored = await j(`/v1/admin/users/${probe.user.id}/role`, { token: users.owner.accessToken, method: 'PATCH', body: { role: 'sales_exec' } });
+  ok(restored.status === 200 && restored.body.changed === true, 'and the owner can put the role back');
+  // Consume the flag the restore set, so the suite leaves the demo workspace as it found it.
+  ok((await j('/v1/sync/pull?cursor=0&limit=1', { token: probe.accessToken })).body.wipe === true,
+    'which starts their device over again, the other way');
 }
 
 console.log(failed ? `\n${failed} of ${total} checks FAILED` : `\nALL PASSED (${total} checks)`);

@@ -66,14 +66,35 @@ describe('A6 · audit log read API', () => {
     expect(() => decodeAuditCursor('')).toThrow(BadRequestException);
   });
 
-  it('does not expose sensitive metadata keys or PII', async () => {
+  it('keeps an id whole even where it looks like a phone number', async () => {
+    // A quarter of UUIDs trip redact()'s phone pattern, because its hyphens count as separators.
+    // The ids are what the page is for, so this one has to survive the trip intact.
+    const trips = 'f1dc8909-959d-4aca-ac72-782084c7af2c';
+    const other = '6cd340cd-244a-4818-8c46-91c874670148';
+    const row = {
+      id: 1, user_id: other, action: 'lead.reassign', target: trips,
+      meta: { from: other, to: trips, note: 'moved after person@example.com asked' },
+      timestamp: '2026-12-10 10:20:30.123456+00',
+    };
+    const query = vi.fn().mockResolvedValue({ rows: [row] });
+    const db = {
+      tx: vi.fn(async (_tenantId: string, fn: (c: { query: typeof query }) => Promise<unknown>) =>
+        fn({ query })),
+    };
+    const page = await new AuditService(db as never).list('tenant-1', 50);
+    expect(page.items[0].target).toBe(trips);
+    expect(page.items[0].metadata).toEqual({ from: other, to: trips, note: 'moved after [email] asked' });
+  });
+
+  it('drops secrets, keeps the identifiers an auditor needs, redacts free text', async () => {
     const row = {
       id: 1,
       user_id: null,
       action: 'login',
       target: null,
       meta: {
-        deviceId: 'secret',
+        deviceId: 'pixel-8-work',
+        accessToken: 'eyJhbGciOi.should.never.be.here',
         email: 'person@example.com',
         phone: '+919876543210',
         note: 'contact person@example.com',
@@ -85,6 +106,11 @@ describe('A6 · audit log read API', () => {
         fn({ query: async () => ({ rows: [row] }) })),
     };
     const page = await new AuditService(db as never).list('tenant-1', 50);
-    expect(page.items[0].metadata).toEqual({ note: 'contact [email]' });
+    expect(page.items[0].metadata).toEqual({
+      deviceId: 'pixel-8-work',
+      email: '[email]',
+      phone: '[phone]',
+      note: 'contact [email]',
+    });
   });
 });

@@ -6,6 +6,7 @@ import {
   type Page, type PushResponse, type SyncRow,
 } from '@simplecrm/shared';
 import { DbService } from '../db/db.service';
+import { writeAudit } from '../common/audit';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { normalizePhone } from '../common/phone';
 import { TenantSettingsService } from '../tenant/tenant-settings.service';
@@ -215,6 +216,14 @@ export class SyncService {
           : ((next[def.ownerField] as string) ?? oldOwner);
         await logChange(c, tenantId, m.entity, m.rowId, oldOwner, owner);
 
+        // A6 · Deletes and reassignments are what people ask the audit log about afterwards, and
+        // both sync and REST come through here, so one insert covers every way in.
+        if (isDelete) {
+          await writeAudit(c, tenantId, actor.id, `${res}.delete`, m.rowId, { entity: m.entity, owner: oldOwner });
+        } else if (owner && owner !== oldOwner) {
+          await writeAudit(c, tenantId, actor.id, `${res}.reassign`, m.rowId, { entity: m.entity, from: oldOwner, to: owner });
+        }
+
         if (m.entity === 'leads') {
           const leadOwner = owner ?? actor.id; // leads.owner_id is NOT NULL; this only quiets the type
           // A12: one history row per stage change, with who moved it and when.
@@ -286,11 +295,39 @@ export class SyncService {
     return this.db.tx(tenantId, async (c) => {
       // A9: a remote wipe outranks everything else this device was about to receive.
       const me = (await c.query(`select wipe_requested_at from users where id = $1`, [actor.id])).rows[0];
-      if (me?.wipe_requested_at) return { changes: [], nextCursor: cursor, hasMore: false, wipe: true, protocol: SYNC_PROTOCOL, serverTime: new Date().toISOString() };
-      const logPage = (await c.query(
-        `select seq, entity, row_id, owner_before from change_log where seq > $1 order by seq limit $2`, [cursor, limit + 1])).rows;
-      const hasMore = logPage.length > limit;
-      const log = hasMore ? logPage.slice(0, limit) : logPage;
+
+    if (me?.wipe_requested_at) {
+        // Clear it as it goes out. Only an active user reaches pull.
+        // Leaving it set would wipe them on every pull.
+        await c.query(
+        `update users set wipe_requested_at = null where id = $1`,
+        [actor.id],
+        );
+
+      return {
+        changes: [],
+        nextCursor: cursor,
+        hasMore: false,
+        wipe: true,
+        protocol: SYNC_PROTOCOL,
+        serverTime: new Date().toISOString(),
+      };
+    }
+
+    const logPage = (
+      await c.query(
+        `select seq, entity, row_id, owner_before
+        from change_log
+        where seq > $1
+        order by seq
+        limit $2`,
+        [cursor, limit + 1],
+      )
+    ).rows;
+
+const hasMore = logPage.length > limit;
+const log = hasMore ? logPage.slice(0, limit) : logPage;
+
       if (!log.length) return { changes: [], nextCursor: cursor, hasMore: false, protocol: SYNC_PROTOCOL, serverTime: new Date().toISOString() };
 
       const latest = new Map<string, any>();            // current state is sent once per row

@@ -571,6 +571,44 @@ paths:
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /v1/admin/users/{id}/role:
+    patch:
+      tags: [admin]
+      summary: Change a user's role. Requires `user:manage`.
+      description: |
+        A6 · The change is audited as `user.role_change`, with the role before and after.
+
+        A11 · Masking and scope are applied as rows leave the server, so the user's devices are
+        flagged for a remote wipe: the next pull returns `wipe: true` and nothing else, and the
+        device re-syncs from scratch under the new role. Without it a demoted user keeps every
+        lead's phone number in their local database, and a promoted one keeps seeing `[phone]`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [owner, sales_manager, sales_exec, marketing_manager, viewer] }
+      responses:
+        '200':
+          description: The role as it now stands. `changed` is false when it was already that role.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, role, changed]
+                properties:
+                  id: { type: string, format: uuid }
+                  role: { type: string }
+                  changed: { type: boolean }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: No such user in this workspace., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
   /v1/admin/audit:
     get:
       tags: [admin]
