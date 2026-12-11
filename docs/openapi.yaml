@@ -295,8 +295,8 @@ paths:
       summary: Changes visible to this actor since a cursor.
       description: Includes tombstones, and scope-deletes for rows that left the actor's visibility.
       parameters:
-        - { name: cursor, in: query, schema: { type: integer, default: 0 } }
-        - { name: limit, in: query, schema: { type: integer, default: 500, maximum: 1000 } }
+        - { name: cursor, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 500 } }
         - name: protocol
           in: query
           required: false
@@ -331,11 +331,12 @@ paths:
                         deleted: { type: boolean }
                         reason:
                           type: string
-                          enum: [delete, scope]
+                          enum: [tombstone, scope]
                           description: |
                             `scope` means the row still exists but has left this actor's visibility —
                             for a note or a message, because the lead it hangs off was reassigned (A8).
                         row: { $ref: '#/components/schemas/SyncRow' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '426': { $ref: '#/components/responses/UpgradeRequired' }
 

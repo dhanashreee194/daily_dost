@@ -16,6 +16,15 @@ const pushSchema = z.object({
   })).max(200),
 });
 
+export const pullQuerySchema = z.object({
+  cursor: z.string().regex(/^(0|[1-9]\d*)$/, 'invalid cursor').optional()
+    .transform((v) => v === undefined ? 0 : Number(v))
+    .pipe(z.number().safe().int().min(0)),
+  limit: z.string().regex(/^[1-9]\d*$/, 'invalid limit').optional()
+    .transform((v) => v === undefined ? 500 : Number(v))
+    .pipe(z.number().safe().int().min(1).max(1000)),
+});
+
 @Controller('v1/sync')
 export class SyncController {
   constructor(private sync: SyncService) {}
@@ -34,12 +43,13 @@ export class SyncController {
   @Get('pull')
   async pull(
     @Ctx() ctx: RequestCtx,
-    @Query('cursor') cursor = '0',
-    @Query('limit') limit = '500',
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
     @Query('protocol') protocol?: string,
   ) {
     try {
-      return await this.sync.pull(ctx.tenantId, ctx.actor, Number(cursor) || 0, Number(limit) || 500,
+      const query = pullQuerySchema.parse({ cursor, limit });
+      return await this.sync.pull(ctx.tenantId, ctx.actor, query.cursor, query.limit,
         protocol === undefined ? undefined : Number(protocol));
     } catch (e) { throw asHttp(e); }
   }

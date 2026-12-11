@@ -125,6 +125,21 @@ console.log('# REST + auth');
 const rest = await j('/v1/records/leads', { token: users.exec1.accessToken });
 ok(rest.status === 200 && Array.isArray(rest.body.items) && rest.body.items.every((l) => l.ownerId === users.exec1.user.id), 'REST list is a page, scoped to own leads');
 {
+  const validPull = await j('/v1/sync/pull?cursor=0&limit=1000&protocol=1', { token: users.owner.accessToken });
+  ok(validPull.status === 200 && typeof validPull.body.hasMore === 'boolean' && Number.isInteger(validPull.body.nextCursor),
+    'sync pull accepts the documented cursor and maximum limit');
+  ok((await j('/v1/sync/pull?cursor=-1&limit=500&protocol=1', { token: users.owner.accessToken })).status === 400,
+    'negative sync cursor is rejected');
+  ok((await j('/v1/sync/pull?cursor=1.5&limit=500&protocol=1', { token: users.owner.accessToken })).status === 400,
+    'decimal sync cursor is rejected');
+  ok((await j('/v1/sync/pull?cursor=abc&limit=500&protocol=1', { token: users.owner.accessToken })).status === 400,
+    'non-numeric sync cursor is rejected');
+  ok((await j('/v1/sync/pull?cursor=0&limit=0&protocol=1', { token: users.owner.accessToken })).status === 400,
+    'sync limit zero is rejected');
+  ok((await j('/v1/sync/pull?cursor=0&limit=1001&protocol=1', { token: users.owner.accessToken })).status === 400,
+    'sync limit above 1000 is rejected');
+}
+{
   const viewerRest = await j('/v1/records/leads?limit=200', { token: users.viewer.accessToken });
   ok(viewerRest.status === 200 && viewerRest.body.items.every((l) => l.phone === '[phone]' && (l.email === '[email]' || l.email == null)),
     'viewer REST lead list masks phone and email');
