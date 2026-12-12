@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { TEMPERATURES, can, leadScore, type Role } from '@simplecrm/shared';
-import { engine, useRows } from '../../sync/store';
+import { engine, useChildRows, useRows } from '../../sync/store';
 import { useStages } from '../../app/settings-context';
 import type { Lead, Message, Note } from '../../app/types';
 import { money } from '../../ui/format';
@@ -10,8 +10,8 @@ const CSW_MS = 24 * 3600 * 1000;
 
 export function LeadDrawer({ id, role, userId, onClose }: { id: string; role: Role; userId: string; onClose: () => void }) {
   const lead = useRows<Lead>('leads').find((l) => l.id === id);
-  const notes = useRows<Note>('notes').filter((n) => n.leadId === id);
-  const msgs = useRows<Message>('messages').filter((m) => m.leadId === id).sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
+  const notes = useChildRows<Note>('notes', id);
+  const msgs = useChildRows<Message>('messages', id).sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
   const [note, setNote] = useState('');
   const [text, setText] = useState('');
   const { stages, lostStage, wonStage } = useStages();
