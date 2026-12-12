@@ -30,6 +30,16 @@ export interface SyncEvents {
   onChange?: (entity: string) => void;
   /** A19 · This build is too old for the server. Nothing will sync until it is updated. */
   onUpgradeRequired?: (message: string) => void;
+  /**
+   * B3 · Asked before every local write. Return a reason to refuse it (say, the offline session
+   * has run out), or null to allow it. A refused write changes nothing and throws WriteBlocked.
+   */
+  canWrite?: () => string | null;
+}
+
+/** B3 · Thrown by mutate/create/remove when `canWrite` refuses. `message` is for the user. */
+export class WriteBlocked extends Error {
+  readonly code = 'WRITE_BLOCKED' as const;
 }
 
 export class SyncEngine {
@@ -53,6 +63,8 @@ export class SyncEngine {
 
   /** Apply locally first, queue for push. Works offline. Returns the new row. */
   async mutate(entity: string, rowId: string, patch: Record<string, unknown>): Promise<SyncRow> {
+    const refused = this.events.canWrite?.();
+    if (refused) throw new WriteBlocked(refused);
     await this.ready;
     const hlc = this.hlc.next();
     const current = (await this.storage.getRow(entity, rowId)) ?? { id: rowId, _clocks: {} };

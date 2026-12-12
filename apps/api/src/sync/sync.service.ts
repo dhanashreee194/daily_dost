@@ -7,6 +7,7 @@ import {
 } from '@simplecrm/shared';
 import { DbService } from '../db/db.service';
 import { writeAudit } from '../common/audit';
+import { DevicesService } from '../auth/devices.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { normalizePhone } from '../common/phone';
 import { TenantSettingsService } from '../tenant/tenant-settings.service';
@@ -81,7 +82,7 @@ function decodeCursor(cursor?: string): { value: string; id: string } | null {
 @Injectable()
 export class SyncService {
   private log = new Logger('sync');
-  constructor(private db: DbService, private wa: WhatsappService, private settings: TenantSettingsService) {}
+  constructor(private db: DbService, private wa: WhatsappService, private settings: TenantSettingsService, private devices: DevicesService) {}
 
   /**
    * A8 · Who decides whether a row may be seen.
@@ -123,8 +124,16 @@ export class SyncService {
     if (!protocolOk(req.protocol)) throw new UpgradeRequired(req.protocol);
     const afterCommit: Array<() => void> = [];
     const results = await this.db.tx(tenantId, async (c) => {
+      // A10: a revoked device is refused outright; changes made while its offline window had
+      // lapsed are refused one by one (they never reach applied_mutations, so a retry is refused too).
+      const lapsed = await this.devices.forPush(c, tenantId, actor.id, req.deviceId);
       const out: MutationResult[] = [];
-      for (const m of req.mutations.slice(0, 200)) out.push(await this.applyIsolated(c, tenantId, actor, m, afterCommit));
+      for (const m of req.mutations.slice(0, 200)) {
+        let wall = NaN;
+        try { wall = parseHlc(m.hlc).wall; } catch { /* applyMutation rejects it as invalid */ }
+        if (Number.isFinite(wall) && lapsed(wall)) { out.push({ id: m.id, status: 'rejected', reason: 'offline_expired' }); continue; }
+        out.push(await this.applyIsolated(c, tenantId, actor, m, afterCommit));
+      }
       return out;
     });
     afterCommit.forEach((f) => f());
@@ -294,15 +303,15 @@ export class SyncService {
     }
     return this.db.tx(tenantId, async (c) => {
       // A9: a remote wipe outranks everything else this device was about to receive.
-      const me = (await c.query(`select wipe_requested_at from users where id = $1`, [actor.id])).rows[0];
+      const me = (await c.query(`select wipe_requested_at, status from users where id = $1`, [actor.id])).rows[0];
 
     if (me?.wipe_requested_at) {
-        // Clear it as it goes out. Only an active user reaches pull.
-        // Leaving it set would wipe them on every pull.
-        await c.query(
-        `update users set wipe_requested_at = null where id = $1`,
-        [actor.id],
-        );
+        // For an active user (a role change, A6 + A11) clear it as it goes out: leaving it set
+        // would wipe them on every pull. For a deactivated one (A9) keep it: each of their
+        // devices must get the order, not just the first to ask, and they can reach nothing else.
+        if (me.status === 'active') {
+          await c.query(`update users set wipe_requested_at = null where id = $1`, [actor.id]);
+        }
 
       return {
         changes: [],
