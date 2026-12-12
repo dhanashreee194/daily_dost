@@ -1,5 +1,5 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus } from '@nestjs/common';
-import { PinoLogger } from 'nestjs-pino';
+import { Logger } from 'nestjs-pino';
 import { ZodError } from 'zod';
 import { captureUnexpectedException } from './sentry';
 import { errorType, sanitizeLogFields } from './log-sanitizer';
@@ -7,7 +7,7 @@ import { errorType, sanitizeLogFields } from './log-sanitizer';
 /** Consistent error shape; never leaks stack traces or SQL. */
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
-  constructor(private readonly log: PinoLogger) {}
+  constructor(private readonly log: Logger) {}
 
   catch(e: unknown, host: ArgumentsHost) {
     const http = host.switchToHttp();

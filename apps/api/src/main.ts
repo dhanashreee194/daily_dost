@@ -4,7 +4,7 @@ import { resolve } from 'path';
 config({ path: resolve(__dirname, '../../../.env') });
 
 import { NestFactory } from '@nestjs/core';
-import { Logger, PinoLogger } from 'nestjs-pino';
+import { Logger } from 'nestjs-pino';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/exceptions.filter';
@@ -17,11 +17,12 @@ async function bootstrap() {
   initializeSentry(env);
   // rawBody: needed to verify the WhatsApp webhook HMAC
   const app = await NestFactory.create(AppModule, { rawBody: true, bufferLogs: true });
-  app.useLogger(app.get(Logger));
+  const logger = app.get(Logger);
+  app.useLogger(logger);
   app.use(helmet());
   app.enableCors({ origin: true, credentials: false }); // tighten to known origins in production
-  app.useGlobalFilters(new AllExceptionsFilter(app.get(PinoLogger)));
+  app.useGlobalFilters(new AllExceptionsFilter(logger));
   await app.listen(env.PORT);
-  app.get(PinoLogger).info({ event: 'api.started', port: env.PORT });
+  logger.log({ event: 'api.started', port: env.PORT });
 }
 bootstrap();
