@@ -25,10 +25,12 @@ tags:
   - { name: whatsapp }
   - { name: marketing }
   - { name: docs }
+  - { name: monitoring }
 
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    metricsBearer: { type: http, scheme: bearer, description: METRICS_TOKEN configured by the deployment }
   schemas:
     Error:
       type: object
@@ -181,6 +183,20 @@ security:
   - bearer: []
 
 paths:
+  /metrics:
+    get:
+      tags: [monitoring]
+      security:
+        - metricsBearer: []
+      summary: Prometheus scrape endpoint. Requires METRICS_TOKEN when configured.
+      responses:
+        '200':
+          description: Aggregate API metrics in Prometheus text format.
+          content:
+            text/plain:
+              schema: { type: string }
+        '401': { description: A metrics bearer token is required or was invalid. }
+
   /health:
     get:
       tags: [health]

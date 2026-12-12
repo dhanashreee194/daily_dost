@@ -6,6 +6,7 @@ import { SYNC_ENTITIES, uuidv7 } from '@simplecrm/shared';
 import { DbService } from '../db/db.service';
 import { captureUnexpectedException } from '../common/sentry';
 import { errorType, sanitizeLogFields } from '../common/log-sanitizer';
+import { MetricsService } from '../metrics/metrics.service';
 import { decrypt } from '../common/crypto';
 import { e164FromWhatsapp } from '../common/phone';
 import { serverInsert, serverUpdate } from '../sync/row-store';
@@ -18,7 +19,7 @@ const digits = (s: string) => s.replace(/\D/g, '');
 export class WhatsappService {
   private queue: JobQueue<{ tenantId: string; messageId: string; requestId: string }>;
 
-  constructor(private db: DbService, private readonly log: PinoLogger) {
+  constructor(private db: DbService, private readonly log: PinoLogger, private readonly metrics: MetricsService) {
     this.queue = new JobQueue(
       (job) => this.send(job.tenantId, job.messageId),
       4,
@@ -31,6 +32,7 @@ export class WhatsappService {
         }));
         captureUnexpectedException(error, { requestId: job.requestId, operation: 'whatsapp_queue_job' });
       },
+      (pending) => this.metrics.setWhatsappQueueDepth(pending),
     );
   }
 
