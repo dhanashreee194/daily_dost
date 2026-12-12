@@ -125,3 +125,14 @@ textarea{min-height:70px}
   .tabbar a{flex:1;display:grid;place-items:center;font-size:var(--t-xs);color:var(--muted);text-decoration:none;padding:var(--s2) 0}
   .tabbar a.active{color:var(--brand-ink);font-weight:700}
 }
+/* B5 · lead list */
+.vlist{height:calc(100vh - 380px);overflow-y:auto;contain:strict}
+.vlist .lead{height:calc(100% - var(--s2))}
+.filters{display:flex;flex-direction:column;gap:var(--s3);margin-bottom:var(--s4)}
+.filters fieldset{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+.filters legend{float:left;font-size:var(--t-xs);color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-right:var(--s2);min-width:88px}
+.frow{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s3);align-items:center}
+.frow label{display:flex;gap:var(--s1);align-items:center;font-size:var(--t-sm);color:var(--muted)}
+.frow select,.frow input{border:1px solid var(--line-strong);border-radius:var(--r-md);padding:6px var(--s2);background:var(--surface)}
+.fchip{border:1px solid var(--line-strong);background:var(--surface);border-radius:var(--r-pill);padding:5px 12px;font-size:var(--t-sm);min-height:32px}
+.fchip.on{background:var(--brand);border-color:var(--brand);color:var(--on-brand)}
