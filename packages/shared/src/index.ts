@@ -7,3 +7,4 @@ export * from './sync';
 export * from './scoring';
 export * from './segment';
 export * from './uuid';
+export * from './lead-form';
