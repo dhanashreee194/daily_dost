@@ -627,7 +627,7 @@ green on both jobs for #4 and #5.
   `-- migrate:no-transaction` on a file's first line. Such a migration must be safe to re-run: a
   failed concurrent build leaves an invalid index, and the statement uses `if not exists`.
 
-## S3 (part) — on `s3/a9-user-lifecycle`
+## S3 (part) — A9 on `Dev2/a9-c2-a10-auth-and-devices`
 
 | Task | Owner | What landed |
 |---|---|---|
@@ -653,7 +653,7 @@ operations and an `AdminUser` schema, and the role column's enum is corrected to
 - **A deactivated user's leads keep their owner.** Reassigning them is a separate admin action.
 - **The HTTP mail transport has not met a real provider** — it needs a relay URL and token from ops.
 
-## S3 (part) — on `s3/c2-mobile-auth` (stacked on A9)
+## S3 (part) — C2 on `Dev2/a9-c2-a10-auth-and-devices`
 
 | Task | Owner | What landed |
 |---|---|---|
@@ -675,7 +675,7 @@ phone, which this work did not have.
 - **The app PIN is kept in SecureStore as typed**, not hashed: the Keystore/Keychain encrypts it, and hashing a
   4–8 digit PIN adds little. Revisit if it ever leaves SecureStore.
 
-## S3 (part) — on `s3/a10-device-registry` (stacked on A9)
+## S3 (part) — A10 on `Dev2/a9-c2-a10-auth-and-devices`
 
 | Task | Owner | What landed |
 |---|---|---|

@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { can } from '@simplecrm/shared';
+import { writeAudit } from '../common/audit';
 import { DbService } from '../db/db.service';
 import type { RequestCtx } from './decorators';
 import { lapseAt, madeWhileLapsed, offlineUntil, platformOf } from './devices.logic';
@@ -96,8 +97,7 @@ export class DevicesService {
       await c.query(`update devices set revoked_at = coalesce(revoked_at, now()) where id = $1`, [id]);
       await c.query(`update refresh_tokens set revoked_at = now() where user_id = $1 and device_id = $2 and revoked_at is null`,
         [d.user_id, d.device_id]);
-      await c.query(`insert into audit_log(tenant_id,user_id,action,target,meta) values($1,$2,'device.revoke',$3,$4)`,
-        [ctx.tenantId, ctx.actor.id, d.user_id, { deviceId: d.device_id }]);
+      await writeAudit(c, ctx.tenantId, ctx.actor.id, 'device.revoke', d.user_id, { deviceId: d.device_id });
       return { id, revoked: true };
     });
   }
