@@ -31,6 +31,11 @@ export const envSchema = z.object({
   // AI
   AI_PROVIDER: z.enum(['anthropic', 'none']).default('anthropic'),
   AI_MODEL: z.string().default('claude-sonnet-5-5'),
+  // C23 · the model for classification-style work (segments, next best action); falls back to AI_MODEL.
+  AI_MODEL_SMALL: z.string().optional(),
+  // C23 · price per token in micro-dollars, for metering ($3 / $15 per million tokens by default).
+  AI_PRICE_IN_MICRO_PER_TOKEN: z.coerce.number().nonnegative().default(3),
+  AI_PRICE_OUT_MICRO_PER_TOKEN: z.coerce.number().nonnegative().default(15),
   ANTHROPIC_API_KEY: z.string().optional(),
 })
   .superRefine((env, ctx) => {

@@ -375,6 +375,8 @@ console.log('# role x endpoint matrix (A29)');
     ['GET    /v1/leads/export',         'y y - y -', { m: 'GET',   p: '/v1/leads/export' }],
     ['POST   /v1/marketing/ai/copy',    'y - - y -', { m: 'POST',  p: '/v1/marketing/ai/copy', b: {} }],
     ['POST   /v1/marketing/ai/segment', 'y y y y -', { m: 'POST',  p: '/v1/marketing/ai/segment', b: {} }],
+    ['GET    /v1/marketing/ai/usage',   'y y y y -', { m: 'GET',   p: '/v1/marketing/ai/usage' }],
+    ['POST   /v1/marketing/ai/next-action', 'y y y y y', { m: 'POST', p: '/v1/marketing/ai/next-action', b: { leadId: nowhere } }],
     ['POST   /v1/whatsapp/connect',     'y - - - -', { m: 'POST',  p: '/v1/whatsapp/connect', b: {} }],
     ['POST   /v1/sync/push',            'y y y y y', { m: 'POST',  p: '/v1/sync/push', b: { protocol: 1, deviceId: 'matrix', mutations: [] } }],
   ];
@@ -524,6 +526,28 @@ console.log('# a role change is audited, and the device starts over (A6 + A11)')
   // Consume the flag the restore set, so the suite leaves the demo workspace as it found it.
   ok((await j('/v1/sync/pull?cursor=0&limit=1', { token: probe.accessToken })).body.wipe === true,
     'which starts their device over again, the other way');
+}
+
+console.log('# next best action and AI metering (C21, C23)');
+{
+  // CI runs with AI_PROVIDER=none, so this proves the path every workspace takes when AI is off,
+  // out of quota or down: the rules answer, with the reason, and nothing is charged.
+  const id = randomUUID();
+  await push(users.exec1.accessToken, [mut('leads', id, { name: 'NBA Probe', stage: 'New', temp: 'Hot', valueMinor: 0, currency: 'INR', tags: [], waOptIn: false, ownerId: users.exec1.user.id })]);
+  const before = (await j('/v1/marketing/ai/usage', { token: users.owner.accessToken })).body;
+  const r = await j('/v1/marketing/ai/next-action', { token: users.exec1.accessToken, method: 'POST', body: { leadId: id } });
+  ok(r.status === 201 && r.body.source === 'rules' && r.body.fallback === 'ai_disabled', 'with AI off, next best action still answers, from the rules, saying why');
+  ok(r.body.suggestions?.length > 0 && r.body.suggestions.length <= 3, 'with one to three suggestions');
+  ok(r.body.suggestions?.every((x) => x.why && x.signal) && r.body.suggestions.some((x) => x.signal === 'no_next_action'),
+    'each citing the signal it rests on (this lead has no next step written down)');
+  ok(r.body.signals?.stage === 'New' && r.body.signals.daysSinceContact === null, 'and the signals it used are returned');
+  ok((await j('/v1/marketing/ai/next-action', { token: users.exec2.accessToken, method: 'POST', body: { leadId: id } })).status === 403,
+    "a rep cannot ask about a teammate's lead");
+  const after = (await j('/v1/marketing/ai/usage', { token: users.owner.accessToken })).body;
+  ok(after.enabled === true && typeof after.quota === 'number' && after.used === before.used, 'a failed AI call is metered but does not use quota');
+  const nba = after.byFeature?.find((f) => f.feature === 'next_action');
+  ok(nba && nba.failures >= 1 && nba.runs === 0, 'usage shows it per feature, as a failure');
+  ok(after.remaining === Math.max(0, after.quota - after.used) && after.resetsAt && after.models?.small, 'with what is left, when it resets and which models run');
 }
 
 console.log(failed ? `\n${failed} of ${total} checks FAILED` : `\nALL PASSED (${total} checks)`);
