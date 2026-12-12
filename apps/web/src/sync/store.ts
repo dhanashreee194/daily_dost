@@ -5,7 +5,10 @@ import type { Mutation, SyncRow } from '@simplecrm/shared';
 import { HttpTransport, SyncEngine, type StorageAdapter, type SyncStatus } from '@simplecrm/sync';
 import { API_BASE, getToken, type Session } from '../app/session';
 
-interface RowRec { entity: string; id: string; row: SyncRow }
+/** `parent` is the lead a note, message or task hangs off, indexed so a lead's own rows are one lookup (B28). */
+interface RowRec { entity: string; id: string; row: SyncRow; parent?: string }
+const parentOf = (row: SyncRow) => (typeof row.leadId === 'string' ? row.leadId : undefined);
+
 class CrmDb extends Dexie {
   rows!: Table<RowRec, [string, string]>;
   outbox!: Table<Mutation, string>;
@@ -13,6 +16,11 @@ class CrmDb extends Dexie {
   constructor(name: string) {
     super(name);
     this.version(1).stores({ rows: '[entity+id], entity', outbox: 'id', meta: 'key' });
+    // B28: opening a lead read every note and message on the device and filtered them in
+    // memory. The compound index answers "this lead's notes" directly. Existing rows are
+    // back-filled once, on the first open after the upgrade.
+    this.version(2).stores({ rows: '[entity+id], entity, [entity+parent]', outbox: 'id', meta: 'key' })
+      .upgrade((tx) => tx.table('rows').toCollection().modify((r: RowRec) => { const p = parentOf(r.row); if (p) r.parent = p; }));
   }
 }
 
@@ -20,7 +28,7 @@ class CrmDb extends Dexie {
 export class DexieAdapter implements StorageAdapter {
   constructor(readonly db: CrmDb) {}
   async getRow(e: string, id: string) { return (await this.db.rows.get([e, id]))?.row; }
-  async putRow(e: string, row: SyncRow) { await this.db.rows.put({ entity: e, id: row.id, row }); }
+  async putRow(e: string, row: SyncRow) { await this.db.rows.put({ entity: e, id: row.id, row, parent: parentOf(row) }); }
   async deleteRow(e: string, id: string) { await this.db.rows.delete([e, id]); }
   async listRows(e: string) { return (await this.db.rows.where('entity').equals(e).toArray()).map((r) => r.row); }
   async outboxAdd(m: Mutation) { await this.db.outbox.put(m); }
@@ -60,6 +68,12 @@ export function startEngine(session: Session) {
 }
 
 export async function wipeLocal() { await db?.delete(); db = null; adapter = null; engine = null; }
+
+/** B28 · Live query over one lead's notes, messages or tasks, through the [entity+parent] index. */
+export function useChildRows<T = any>(entity: string, parentId: string): T[] {
+  return (useLiveQuery(async () => (await db?.rows.where('[entity+parent]').equals([entity, parentId]).toArray())?.map((r) => r.row)
+    .filter((r) => !r.deletedAt) ?? [], [entity, parentId, db?.name]) ?? []) as T[];
+}
 
 /** Live query over a local entity table: UI re-renders when rows change, online or offline. */
 export function useRows<T = any>(entity: string): T[] {
