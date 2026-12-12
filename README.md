@@ -51,6 +51,14 @@ are carried into sync and queued-job failure logs. Logs omit request/response bo
 common credentials and personal data before reporting. Sentry's default integrations are disabled;
 only explicitly captured errors are sent after event scrubbing.
 
+`GET /metrics` exposes Prometheus text-format sync latency, rejection counts by bounded reason, and
+pending WhatsApp queue depth. It does not expose default process metrics or tenant/request labels.
+When `METRICS_TOKEN` is unset, the endpoint is open for local development; production startup
+requires a 32-character token, supplied through the hosting platform's secret manager, and scrapes
+must send it as a bearer token. Example rejection-rate query:
+`sum by (reason) (rate(simplecrm_sync_mutations_rejected_total[5m]))`. Prometheus scrape targets
+and dashboard provisioning remain deployment/Ops configuration and are not included in this repo.
+
 Desktop: install Rust, then `npm run desktop:dev` (see apps/desktop/README.md).
 Mobile: `cd apps/mobile && npm install && npx expo start` (Android emulator: `EXPO_PUBLIC_API_URL=http://10.0.2.2:3000`).
 
