@@ -6,4 +6,5 @@ export * from './tenant-settings';
 export * from './sync';
 export * from './scoring';
 export * from './segment';
+export * from './lead-query';
 export * from './uuid';

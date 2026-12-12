@@ -325,7 +325,7 @@ Owns M14 (done), M1, M4b, M4c, M4d, M8c, M10.
 | B3 | Session hardening: offline countdown, forced re-auth | 2 | S9 | open | |
 | B25 | Desktop app lock (PIN) + encrypted local store key | 2 | S8 | open | |
 | C3 | SQLCipher-encrypted SQLite + key in the keychain | 2 | S3 | open | |
-| B5 B6 B9 B28 | Lead list, lead form, won/lost flow, web performance pass | 12 | S4–S5 | open | B5 needs A30's cursor API — ready on the S3 branch |
+| B5 B6 B9 B28 | Lead list, lead form, won/lost flow, web performance pass | 12 | S4–S5 | **B5 in review** | branch `Dev2/b5-lead-list`; B6, B9, B28 open |
 | B7 B8 B10 | Kanban, Lead 360, import wizard | 10 | S6–S8 | open | B7 and B8 need A16's tenant stages, now on `main` |
 | C4 C9 | Leads on mobile, mobile data performance | 8 | S7–S8 | open | the shell and the lead sheet exist (C1) |
 | B14 C6 | WhatsApp inbox on web and mobile | 9 | S10–S11 | open | needs Dev 3's C19 thread model |
