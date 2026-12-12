@@ -1,7 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { PinoLogger } from 'nestjs-pino';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { SYNC_ENTITIES, uuidv7 } from '@simplecrm/shared';
 import { DbService } from '../db/db.service';
+import { captureUnexpectedException } from '../common/sentry';
+import { errorType, sanitizeLogFields } from '../common/log-sanitizer';
 import { decrypt } from '../common/crypto';
 import { e164FromWhatsapp } from '../common/phone';
 import { serverInsert, serverUpdate } from '../sync/row-store';
@@ -12,11 +16,36 @@ const digits = (s: string) => s.replace(/\D/g, '');
 
 @Injectable()
 export class WhatsappService {
-  private log = new Logger('whatsapp');
-  private queue = new JobQueue<{ tenantId: string; messageId: string }>((d) => this.send(d.tenantId, d.messageId));
-  constructor(private db: DbService) {}
+  private queue: JobQueue<{ tenantId: string; messageId: string; requestId: string }>;
 
-  enqueue(tenantId: string, messageId: string) { this.queue.add({ tenantId, messageId }); }
+  constructor(private db: DbService, private readonly log: PinoLogger) {
+    this.queue = new JobQueue(
+      (job) => this.send(job.tenantId, job.messageId),
+      4,
+      (error, job, attempt) => {
+        this.log.error(sanitizeLogFields({
+          event: 'whatsapp.queue_job.failed',
+          requestId: job.requestId,
+          attempt,
+          errorType: errorType(error),
+        }));
+        captureUnexpectedException(error, { requestId: job.requestId, operation: 'whatsapp_queue_job' });
+      },
+    );
+  }
+
+  enqueue(tenantId: string, messageId: string, requestId: string = randomUUID()) {
+    this.queue.add({ tenantId, messageId, requestId });
+  }
+
+  reportWebhookFailure(error: unknown, requestId: string) {
+    this.log.error(sanitizeLogFields({
+      event: 'whatsapp.webhook.failed',
+      requestId,
+      errorType: errorType(error),
+    }));
+    captureUnexpectedException(error, { requestId, operation: 'whatsapp_webhook' });
+  }
 
   // ---------------------------------------------------------------- webhook security
   verifyChallenge(q: Record<string, string>): string | null {
@@ -32,14 +61,17 @@ export class WhatsappService {
 
   // ---------------------------------------------------------------- inbound
   /** Processes a Meta webhook payload. Always idempotent (wamid is unique per tenant). */
-  async handleWebhook(payload: any) {
+  async handleWebhook(payload: any, requestId: string) {
     for (const entry of payload?.entry ?? []) {
       for (const ch of entry.changes ?? []) {
         const v = ch.value;
         const phoneNumberId = v?.metadata?.phone_number_id as string | undefined;
         if (!phoneNumberId) continue;
         const [acct] = await this.db.query(`select tenant_id from whatsapp_accounts where phone_number_id = $1`, [phoneNumberId]);
-        if (!acct) { this.log.warn(`unknown phone_number_id ${phoneNumberId}`); continue; }
+        if (!acct) {
+          this.log.warn(sanitizeLogFields({ event: 'whatsapp.webhook.unknown_account', requestId }));
+          continue;
+        }
         const tenantId = acct.tenant_id as string;
         for (const m of v.messages ?? []) await this.onInbound(tenantId, m, v.contacts?.[0]?.profile?.name);
         for (const s of v.statuses ?? []) await this.onStatus(tenantId, s);
