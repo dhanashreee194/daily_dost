@@ -390,6 +390,62 @@ describe('SyncEngine', () => {
     expect(progress.at(-1)).toMatchObject({ cursor: 5, pagesProcessed: 1, rowsProcessed: 3, hasMore: false });
   });
 
+  it('rebuilds rows on a stale cursor while preserving unsent outbox edits', async () => {
+    const adapter = new MemoryAdapter();
+    await adapter.putRow('leads', { id: 'obsolete', _clocks: {}, name: 'stale cache' });
+    await adapter.metaSet('cursor', '4');
+    await adapter.metaSet('initialSyncCompleted', 'true');
+    const pending = {
+      id: 'pending-during-pull',
+      entity: 'leads',
+      rowId: 'current',
+      op: 'upsert' as const,
+      patch: { localField: 'offline edit' },
+      hlc: '0000000000003-0000-device',
+    };
+    const requestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const calls: { cursor: number; deviceId: string; resyncAck?: string }[] = [];
+    const transport: Transport = {
+      async push() { return { results: [], serverTime: '' }; },
+      async pull(cursor, _limit, deviceId, resyncAck) {
+        calls.push({ cursor, deviceId, resyncAck });
+        if (calls.length === 1) {
+          await adapter.outboxAdd(pending);
+          throw Object.assign(new Error('cursor expired'), {
+            code: 'RESYNC_REQUIRED',
+            baseCursor: 7,
+            resyncId: requestId,
+          });
+        }
+        return {
+          changes: [{
+            entity: 'leads',
+            row: { id: 'current', _clocks: { remoteField: '0000000000002-0000-server' }, remoteField: 'server value' },
+            deleted: false,
+          }],
+          nextCursor: 8,
+          hasMore: false,
+        };
+      },
+    };
+
+    await new SyncEngine(adapter, transport, 'device').sync();
+
+    expect(calls).toEqual([
+      { cursor: 4, deviceId: 'device', resyncAck: undefined },
+      { cursor: 7, deviceId: 'device', resyncAck: requestId },
+    ]);
+    expect(await adapter.getRow('leads', 'obsolete')).toBeUndefined();
+    expect(await adapter.getRow('leads', 'current')).toMatchObject({
+      remoteField: 'server value',
+      localField: 'offline edit',
+    });
+    expect(await adapter.outboxAll()).toEqual([pending]);
+    expect(await adapter.metaGet('cursor')).toBe('8');
+    expect(await adapter.metaGet('resyncAck')).toBe('');
+    expect(await adapter.metaGet('initialSyncCompleted')).toBe('true');
+  });
+
   it('awaits secure wipe cleanup and reports the wiped state without an idle event', async () => {
     const adapter = new MemoryAdapter();
     const progress: SyncProgress[] = [];

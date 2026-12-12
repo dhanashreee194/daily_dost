@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpException, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { Ctx, RequestCtx } from '../auth/decorators';
-import { SyncService, UpgradeRequired } from './sync.service';
+import { ResyncRequired, SyncService, UpgradeRequired } from './sync.service';
 
 const pushSchema = z.object({
   protocol: z.number(),
@@ -23,6 +23,8 @@ export const pullQuerySchema = z.object({
   limit: z.string().regex(/^[1-9]\d*$/, 'invalid limit').optional()
     .transform((v) => v === undefined ? 500 : Number(v))
     .pipe(z.number().safe().int().min(1).max(1000)),
+  deviceId: z.string().min(1).max(100).optional(),
+  resyncAck: z.string().uuid().optional(),
 });
 
 @Controller('v1/sync')
@@ -46,14 +48,20 @@ export class SyncController {
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
     @Query('protocol') protocol?: string,
+    @Query('deviceId') deviceId?: string,
+    @Query('resyncAck') resyncAck?: string,
   ) {
     try {
-      const query = pullQuerySchema.parse({ cursor, limit });
+      const query = pullQuerySchema.parse({ cursor, limit, deviceId, resyncAck });
       return await this.sync.pull(ctx.tenantId, ctx.actor, query.cursor, query.limit,
-        protocol === undefined ? undefined : Number(protocol));
+        protocol === undefined ? undefined : Number(protocol), query.deviceId, query.resyncAck);
     } catch (e) { throw asHttp(e); }
   }
 }
 
 /** 426 carries the numbers, so a client can say *which* version it needs rather than "update". */
-const asHttp = (e: unknown) => (e instanceof UpgradeRequired ? new HttpException(e.body, 426) : e);
+const asHttp = (e: unknown) => {
+  if (e instanceof UpgradeRequired) return new HttpException(e.body, 426);
+  if (e instanceof ResyncRequired) return new HttpException(e.body, 410);
+  return e;
+};

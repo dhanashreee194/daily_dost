@@ -33,4 +33,11 @@ export class MemoryAdapter implements StorageAdapter {
   async outboxRemove(ids: string[]) { this.outbox = this.outbox.filter((m) => !ids.includes(m.id)); }
   async metaGet(k: string) { return this.meta.get(k); }
   async metaSet(k: string, v: string) { this.meta.set(k, v); }
+  async resetForResync(cursor: number, resyncId: string) {
+    this.rows.clear();
+    this.meta.set('cursor', String(cursor));
+    this.meta.set('initialSyncInProgress', 'true');
+    this.meta.set('initialSyncCompleted', 'false');
+    this.meta.set('resyncAck', resyncId);
+  }
 }

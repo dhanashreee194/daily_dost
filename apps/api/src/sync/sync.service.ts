@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import {
   MIN_SYNC_PROTOCOL, SYNC_ENTITIES, SYNC_PROTOCOL, applyPatchLww, camelToSnake, can, canOnRow, isReadOnlyEntity, parseHlc, uuidv7, visibleOwnerIds,
@@ -10,7 +11,7 @@ import { writeAudit } from '../common/audit';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { normalizePhone } from '../common/phone';
 import { TenantSettingsService } from '../tenant/tenant-settings.service';
-import { logChange, rowToSync, serverClock, serverInsert, serverUpdate, toCol } from './row-store';
+import { lockChangeLogTenant, logChange, rowToSync, serverClock, serverInsert, serverUpdate, toCol } from './row-store';
 
 const MAX_CLOCK_SKEW_MS = 24 * 3600 * 1000;
 
@@ -19,13 +20,22 @@ const permFor = (res: Resource, action: 'create' | 'update' | 'delete'): Permiss
   (res === 'message' ? 'message:send' : `${res}:${action}`) as Permission;
 
 export class UpgradeRequired extends Error {
-  constructor(readonly yours: number) { super('client upgrade required'); }
+  constructor(readonly yours: number, private readonly detail?: string) { super('client upgrade required'); }
   get body() {
     return {
       error: 'upgrade_required' as const,
       yours: this.yours, current: SYNC_PROTOCOL, minimum: MIN_SYNC_PROTOCOL,
-      message: `this build speaks sync protocol ${this.yours}; the server needs ${MIN_SYNC_PROTOCOL}–${SYNC_PROTOCOL}. Update the app.`,
+      message: this.detail ?? `this build speaks sync protocol ${this.yours}; the server needs ${MIN_SYNC_PROTOCOL}–${SYNC_PROTOCOL}. Update the app.`,
     };
+  }
+}
+
+export class ResyncRequired extends Error {
+  constructor(readonly baseCursor: number, readonly resyncId: string) {
+    super('local sync cursor is no longer available');
+  }
+  get body() {
+    return { error: 'resync_required' as const, baseCursor: this.baseCursor, resyncId: this.resyncId };
   }
 }
 
@@ -147,6 +157,7 @@ export class SyncService {
 
   /** Shared by /sync/push and REST writes. Server is authoritative for permissions + validation. */
   async applyMutation(c: PoolClient, tenantId: string, actor: Actor, m: Mutation, after: Array<() => void> = []): Promise<MutationResult> {
+    await lockChangeLogTenant(c, tenantId);
     const def = SYNC_ENTITIES[m.entity];
     if (!def) return { id: m.id, status: 'rejected', reason: 'unknown_entity' };
     // A12: server-written entities (stage history) are pull-only. Checked before the idempotency
@@ -282,7 +293,15 @@ export class SyncService {
    * Returns changes after `cursor` that the actor may see. Visibility is evaluated against the
    * *current* owner (visible -> send row) and the *previous* owner (lost visibility -> send scope-delete).
    */
-  async pull(tenantId: string, actor: Actor, cursor: number, limit: number, protocol = SYNC_PROTOCOL): Promise<PullResponse> {
+  async pull(
+    tenantId: string,
+    actor: Actor,
+    cursor: number,
+    limit: number,
+    protocol = SYNC_PROTOCOL,
+    deviceId?: string,
+    resyncAck?: string,
+  ): Promise<PullResponse> {
     // A19: a client too old to merge safely is stopped here too, not only on push. Letting it
     // pull and then refusing its writes is the worst of both: it shows data it cannot save.
     if (!protocolOk(protocol)) throw new UpgradeRequired(protocol);
@@ -314,14 +333,47 @@ export class SyncService {
       };
     }
 
+    const state = (await c.query(
+      `select compacted_through_seq from sync_tenant_state where tenant_id = $1`,
+      [tenantId],
+    )).rows[0];
+    const baseCursor = Number(state?.compacted_through_seq ?? 0);
+    if (!Number.isSafeInteger(baseCursor) || baseCursor < 0) {
+      throw new Error('Stored change-log cursor floor exceeds the safe integer range supported by sync clients.');
+    }
+
+    if (deviceId) {
+      const request = (await c.query(
+        `select request_id from sync_resync_requests where tenant_id = $1 and user_id = $2 and device_id = $3`,
+        [tenantId, actor.id, deviceId],
+      )).rows[0];
+      if (request) {
+        const requestId = String(request.request_id);
+        if (resyncAck !== requestId || cursor !== baseCursor) {
+          throw new ResyncRequired(baseCursor, requestId);
+        }
+        await c.query(
+          `delete from sync_resync_requests where tenant_id = $1 and user_id = $2 and device_id = $3 and request_id = $4`,
+          [tenantId, actor.id, deviceId, requestId],
+        );
+      }
+    }
+
+    if (cursor < baseCursor) {
+      if (!deviceId) {
+        throw new UpgradeRequired(protocol, 'Update the app to safely rebuild its local sync cache.');
+      }
+      throw new ResyncRequired(baseCursor, randomUUID());
+    }
+
     const logPage = (
       await c.query(
-        `select seq, entity, row_id, owner_before
+        `select seq, entity, row_id, owner_before, owner_after
         from change_log
-        where seq > $1
+        where tenant_id = $1 and seq > $2
         order by seq
-        limit $2`,
-        [cursor, limit + 1],
+        limit $3`,
+        [tenantId, cursor, limit + 1],
       )
     ).rows;
 
@@ -372,7 +424,7 @@ const log = hasMore ? logPage.slice(0, limit) : logPage;
         changes, nextCursor: log[log.length - 1].seq as number, hasMore,
         protocol: SYNC_PROTOCOL, serverTime: new Date().toISOString(),
       };
-    });
+    }, 'repeatable read');
   }
 
   /** REST list helper: rows visible to the actor (current owner scope). */

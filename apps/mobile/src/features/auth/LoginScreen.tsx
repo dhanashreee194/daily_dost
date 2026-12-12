@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, Text, TextInput, View } from 'react-native';
-import { post, type Sess } from '../../app/session';
+import { deviceId, post, type Sess } from '../../app/session';
 import { t } from '../../ui/theme';
 
 /** M1 (mobile) · Sign-in. */
@@ -20,8 +20,9 @@ export function LoginScreen({ onDone }: { onDone: (s: Sess) => void }) {
       <Button title={busy ? 'Signing in…' : 'Sign in'} color={t.brand} disabled={busy} onPress={async () => {
         setErr(''); setBusy(true);
         try {
-          const r = await post('/v1/auth/login', f);
-          onDone({ accessToken: r.accessToken, refreshToken: r.refreshToken, user: r.user });
+          const id = await deviceId();
+          const r = await post('/v1/auth/login', { ...f, deviceId: id });
+          onDone({ accessToken: r.accessToken, refreshToken: r.refreshToken, deviceId: id, user: r.user });
         } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
       }} />
     </View>

@@ -5,7 +5,7 @@ import { DbService } from '../db/db.service';
 import { normalizePhone } from '../common/phone';
 import { parseCsv, toCsv } from '../common/csv';
 import { TenantSettingsService } from '../tenant/tenant-settings.service';
-import { logChange, serverInsert, serverUpdate } from '../sync/row-store';
+import { lockChangeLogTenant, logChange, serverInsert, serverUpdate } from '../sync/row-store';
 
 export interface DuplicateCandidate {
   id: string;
@@ -110,6 +110,7 @@ export class LeadsService {
     if (targetId === duplicateId) throw new BadRequestException({ error: 'validation_failed', message: 'a lead cannot be merged into itself' });
 
     return this.db.tx(tenantId, async (c) => {
+      await lockChangeLogTenant(c, tenantId);
       const [target, dup] = await Promise.all([this.lockLead(c, targetId), this.lockLead(c, duplicateId)]);
       // A merge needs `lead:update` on both rows, not `lead:delete` on the duplicate. Nothing is
       // lost: the duplicate keeps its row, points at the survivor and comes back if it is restored.

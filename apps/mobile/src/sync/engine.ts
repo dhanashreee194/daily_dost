@@ -35,7 +35,7 @@ export function useSyncEngine(sess: Sess) {
       store.current = adapter;
       // NOTE: C2 adds refresh-token rotation here, as apps/web/src/app/session.ts does.
       const transport = new HttpTransport(BASE, async () => accessTokenOf(sessRef.current));
-      engine.current = new SyncEngine(adapter, transport, `mobile-${sess.user.id}`, {
+      engine.current = new SyncEngine(adapter, transport, sess.deviceId, {
         onStatus: (s, p) => {
           setStatus({ s, p });
           if (s === 'syncing') setProgress(null);

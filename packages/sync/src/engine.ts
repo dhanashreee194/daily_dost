@@ -20,11 +20,12 @@ export interface StorageAdapter {
   outboxRemove(ids: string[]): Promise<void>;
   metaGet(key: string): Promise<string | undefined>;
   metaSet(key: string, value: string): Promise<void>;
+  resetForResync(cursor: number, resyncId: string): Promise<void>;
 }
 
 export interface Transport {
   push(req: PushRequest): Promise<PushResponse>;
-  pull(cursor: number, limit: number): Promise<PullResponse>;
+  pull(cursor: number, limit: number, deviceId: string, resyncAck?: string): Promise<PullResponse>;
 }
 
 export interface SyncEngineOptions {
@@ -173,8 +174,8 @@ export class SyncEngine {
     let cursor = Number((await this.storage.metaGet('cursor')) ?? 0);
     const marker = await this.storage.metaGet('initialSyncInProgress');
     const completed = await this.storage.metaGet('initialSyncCompleted') === 'true';
-    const initial = !completed;
-    const resumed = initial && marker === 'true';
+    let initial = !completed;
+    let resumed = initial && marker === 'true';
     if (initial && !resumed) await this.storage.metaSet('initialSyncInProgress', 'true');
     let pagesProcessed = 0;
     let rowsProcessed = 0;
@@ -195,7 +196,30 @@ export class SyncEngine {
     try {
       if (initial) reportProgress('started');
       for (;;) {
-        const res = await this.transport.pull(cursor, this.pullPageSize);
+        const resyncAck = (await this.storage.metaGet('resyncAck')) || undefined;
+        let res: PullResponse;
+        try {
+          res = await this.transport.pull(cursor, this.pullPageSize, this.deviceId, resyncAck);
+        } catch (error) {
+          const resync = error as { code?: unknown; baseCursor?: unknown; resyncId?: unknown };
+          if (resync.code !== 'RESYNC_REQUIRED') throw error;
+          if (
+            !Number.isSafeInteger(resync.baseCursor) ||
+            (resync.baseCursor as number) < 0 ||
+            typeof resync.resyncId !== 'string' ||
+            !resync.resyncId
+          ) throw error;
+
+          cursor = resync.baseCursor as number;
+          await this.withStorageLock(() => this.storage.resetForResync(cursor, resync.resyncId as string));
+          initial = true;
+          resumed = false;
+          pagesProcessed = 0;
+          rowsProcessed = 0;
+          hasMore = true;
+          reportProgress('started', cursor);
+          continue;
+        }
         if (res.wipe) {
           this.wiping = true;
           try {
@@ -244,6 +268,7 @@ export class SyncEngine {
           cursor = res.nextCursor;
           hasMore = res.hasMore;
           await this.storage.metaSet('cursor', String(cursor));
+          if (resyncAck) await this.storage.metaSet('resyncAck', '');
         });
         if (initial) {
           pagesProcessed += 1;

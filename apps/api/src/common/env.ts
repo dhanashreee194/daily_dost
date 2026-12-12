@@ -32,6 +32,11 @@ export const envSchema = z.object({
   AI_PROVIDER: z.enum(['anthropic', 'none']).default('anthropic'),
   AI_MODEL: z.string().default('claude-sonnet-5-5'),
   ANTHROPIC_API_KEY: z.string().optional(),
+
+  // Local-only A22 benchmark controls; the benchmark rejects non-local database hosts.
+  A22_BENCH_DATABASE_URL: z.string().url().optional(),
+  A22_BENCH_ROWS: z.coerce.number().int().positive().optional(),
+  A22_BENCH_SAMPLES: z.coerce.number().int().positive().optional(),
 })
   .superRefine((env, ctx) => {
     const add = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });

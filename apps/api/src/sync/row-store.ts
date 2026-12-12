@@ -10,6 +10,10 @@ const JSON_COLS = new Set(['tags', 'template_vars']);
 export const toCol = (col: string, v: unknown) =>
   JSON_COLS.has(col) && v !== null && v !== undefined ? JSON.stringify(v) : v;
 
+export async function lockChangeLogTenant(c: PoolClient, tenantId: string) {
+  await c.query(`select pg_advisory_xact_lock(hashtextextended($1, 0))`, [tenantId]);
+}
+
 /** DB row (snake_case) -> wire row (camelCase) containing only fields clients may see. */
 export function rowToSync(entity: string, r: Record<string, any>, actor?: Actor): SyncRow {
   const def = SYNC_ENTITIES[entity];
@@ -31,6 +35,7 @@ export async function logChange(c: PoolClient, tenantId: string, entity: string,
 
 /** Server-originated update (webhooks, workers). Stamps field clocks so clients accept it, and logs the change. */
 export async function serverUpdate(c: PoolClient, tenantId: string, entity: string, rowId: string, patch: Record<string, unknown>) {
+  await lockChangeLogTenant(c, tenantId);
   const def = SYNC_ENTITIES[entity];
   const row = (await c.query(`select * from ${def.table} where id = $1 for update`, [rowId])).rows[0];
   if (!row) return;
@@ -46,6 +51,7 @@ export async function serverUpdate(c: PoolClient, tenantId: string, entity: stri
 }
 
 export async function serverInsert(c: PoolClient, tenantId: string, entity: string, id: string, fields: Record<string, unknown>) {
+  await lockChangeLogTenant(c, tenantId);
   const def = SYNC_ENTITIES[entity];
   const next = applyPatchLww({ id, _clocks: {} } as SyncRow, fields, serverClock.next());
   const names = Object.keys(next._clocks);
