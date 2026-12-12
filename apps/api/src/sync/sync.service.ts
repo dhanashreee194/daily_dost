@@ -294,15 +294,15 @@ export class SyncService {
     }
     return this.db.tx(tenantId, async (c) => {
       // A9: a remote wipe outranks everything else this device was about to receive.
-      const me = (await c.query(`select wipe_requested_at from users where id = $1`, [actor.id])).rows[0];
+      const me = (await c.query(`select wipe_requested_at, status from users where id = $1`, [actor.id])).rows[0];
 
     if (me?.wipe_requested_at) {
-        // Clear it as it goes out. Only an active user reaches pull.
-        // Leaving it set would wipe them on every pull.
-        await c.query(
-        `update users set wipe_requested_at = null where id = $1`,
-        [actor.id],
-        );
+        // For an active user (a role change, A6 + A11) clear it as it goes out: leaving it set
+        // would wipe them on every pull. For a deactivated one (A9) keep it: each of their
+        // devices must get the order, not just the first to ask, and they can reach nothing else.
+        if (me.status === 'active') {
+          await c.query(`update users set wipe_requested_at = null where id = $1`, [actor.id]);
+        }
 
       return {
         changes: [],

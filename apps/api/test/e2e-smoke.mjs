@@ -609,6 +609,8 @@ console.log('# user lifecycle: invite, reset, deactivate + wipe, reactivate (A9)
   ok(meAfter.status === 401 && meAfter.body.error === 'user_disabled' && meAfter.body.wipe === true, 'their next request is refused, saying a wipe is due');
   const wiped = await j('/v1/sync/pull?cursor=0&limit=1000', { token: access });
   ok(wiped.status === 200 && wiped.body.wipe === true && wiped.body.changes.length === 0, 'their next sync pull carries the wipe order and no data');
+  ok((await j('/v1/sync/pull?cursor=0&limit=1000', { token: access })).body.wipe === true,
+    'and keeps carrying it, so their second device is wiped too (a role-change wipe is cleared on first pull; this one is not)');
   ok((await push(access, [])).status === 401, 'they can no longer push');
   const rf = await j('/v1/auth/refresh', { method: 'POST', body: { refreshToken: refresh } });
   ok(rf.status === 401 && rf.body.error === 'user_disabled' && rf.body.wipe === true, 'a refresh after expiry says the same, so an offline device still wipes');
