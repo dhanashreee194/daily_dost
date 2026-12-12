@@ -706,6 +706,81 @@ paths:
         '201': { description: Segment and matching count., content: { application/json: { schema: { type: object, additionalProperties: true } } } }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { description: Tenant AI quota exhausted., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /v1/marketing/ai/usage:
+    get:
+      tags: [marketing]
+      summary: This month's AI usage, quota and cost. Requires `ai:use`.
+      description: |
+        C23. `used` counts requests that reached the model (`ok` and `invalid_output`); cached answers
+        and failures are listed but do not use quota. `costMicro` is in micro-dollars, priced by
+        AI_PRICE_IN_MICRO_PER_TOKEN / AI_PRICE_OUT_MICRO_PER_TOKEN.
+      responses:
+        '200':
+          description: Usage.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  quota: { type: integer }
+                  used: { type: integer }
+                  remaining: { type: integer }
+                  resetsAt: { type: string, format: date-time }
+                  costMicro: { type: integer }
+                  models: { type: object, properties: { small: { type: string }, large: { type: string } } }
+                  byFeature:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        feature: { type: string }
+                        runs: { type: integer }
+                        cached: { type: integer }
+                        failures: { type: integer }
+                        tokensIn: { type: integer }
+                        tokensOut: { type: integer }
+                        costMicro: { type: integer }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/marketing/ai/next-action:
+    post:
+      tags: [marketing]
+      summary: Up to three next steps for a lead, each citing its signal. Requires `lead:read` on the lead.
+      description: |
+        C21. Deterministic rules always answer (`source: rules`); with AI on, the model may reword and
+        reorder them (`source: ai`) but only around signals the rules found. When AI is off, out of
+        quota (429 from the gateway), down or wrong, the rules' answer comes back with `fallback` set to
+        the reason — this route does not fail because AI did.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [leadId], properties: { leadId: { type: string, format: uuid } } }
+      responses:
+        '201':
+          description: Suggestions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  leadId: { type: string, format: uuid }
+                  source: { type: string, enum: [rules, ai] }
+                  fallback: { type: string, description: 'Why AI was not used: ai_not_enabled, ai_quota_exhausted, ai_disabled, ai_unavailable, ai_invalid_output, ai_cited_unknown_signal.' }
+                  generatedAt: { type: string, format: date-time }
+                  signals: { type: object, additionalProperties: true }
+                  suggestions:
+                    type: array
+                    maxItems: 3
+                    items:
+                      type: object
+                      properties:
+                        action: { type: string }
+                        title: { type: string }
+                        why: { type: string }
+                        signal: { type: string, enum: [last_contact, unanswered_inbound, stage_age, overdue_tasks, no_next_action, temperature, value, new_lead] }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: No such lead. }
   /v1/marketing/ai/reply-suggestions:
     post:
       tags: [marketing]
