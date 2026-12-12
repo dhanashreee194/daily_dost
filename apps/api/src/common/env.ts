@@ -11,6 +11,8 @@ const secret = z.string().min(16, 'must be at least 16 characters');
 export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
+  SENTRY_DSN: z.preprocess((value) => value === '' ? undefined : value, z.string().url().optional()),
+  SENTRY_RELEASE: z.preprocess((value) => value === '' ? undefined : value, z.string().min(1).optional()),
 
   // database
   DATABASE_URL: z.string().url(),
@@ -38,6 +40,7 @@ export const envSchema = z.object({
     if (env.AI_PROVIDER === 'anthropic' && !env.ANTHROPIC_API_KEY)
       add('ANTHROPIC_API_KEY', 'required when AI_PROVIDER=anthropic (set AI_PROVIDER=none to disable AI)');
     if (env.NODE_ENV === 'production') {
+      if (!env.SENTRY_DSN) add('SENTRY_DSN', 'required in production');
       if (!env.WA_APP_SECRET) add('WA_APP_SECRET', 'required in production: webhook signatures cannot be verified without it');
       if (!env.WA_VERIFY_TOKEN) add('WA_VERIFY_TOKEN', 'required in production: Meta cannot complete the webhook handshake');
       for (const k of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET'] as const)

@@ -32,7 +32,7 @@ export class SyncController {
   @Post('push')
   async push(@Ctx() ctx: RequestCtx, @Body() body: unknown) {
     const req = pushSchema.parse(body);
-    try { return await this.sync.push(ctx.tenantId, ctx.actor, req); }
+    try { return await this.sync.push(ctx.tenantId, ctx.actor, req, ctx.requestId); }
     catch (e) { throw asHttp(e); }
   }
 

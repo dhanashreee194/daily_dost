@@ -1,9 +1,10 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { randomUUID } from 'node:crypto';
 import { can, type Permission, type Role } from '@simplecrm/shared';
 import { verify } from 'jsonwebtoken';
 import { DbService } from '../db/db.service';
-import { IS_PUBLIC, PERMISSION } from './decorators';
+import { IS_PUBLIC, PERMISSION, type RequestCtx } from './decorators';
 import { TeamsService } from './teams.service';
 
 /** Global guard: JWT -> live user lookup (so deactivation is immediate) -> RBAC check. */
@@ -15,7 +16,11 @@ export class AuthGuard implements CanActivate {
     const targets = [ec.getHandler(), ec.getClass()];
     if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, targets)) return true;
 
-    const req = ec.switchToHttp().getRequest();
+    const req = ec.switchToHttp().getRequest<{
+      headers: Record<string, string | undefined>;
+      id?: unknown;
+      ctx?: RequestCtx;
+    }>();
     const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
     if (!token) throw new UnauthorizedException();
     let claims: { sub: string; tid: string };
@@ -38,7 +43,11 @@ export class AuthGuard implements CanActivate {
     const perm = this.reflector.getAllAndOverride<Permission | undefined>(PERMISSION, targets);
     if (perm && !can(actor.role, perm)) throw new ForbiddenException(`missing permission ${perm}`);
 
-    req.ctx = { tenantId: claims.tid, actor };
+    req.ctx = {
+      tenantId: claims.tid,
+      actor,
+      requestId: typeof req.id === 'string' ? req.id : randomUUID(),
+    };
     return true;
   }
 }

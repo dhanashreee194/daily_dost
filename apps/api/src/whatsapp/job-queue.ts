@@ -4,13 +4,17 @@
  * and move `process` into a Worker; the interface stays the same.
  */
 export class JobQueue<T> {
-  constructor(private handler: (data: T, attempt: number) => Promise<void>, private maxAttempts = 4) {}
+  constructor(
+    private handler: (data: T, attempt: number) => Promise<void>,
+    private maxAttempts = 4,
+    private onFinalFailure?: (error: unknown, data: T, attempt: number) => void,
+  ) {}
   add(data: T, attempt = 1): void {
     setTimeout(async () => {
       try { await this.handler(data, attempt); }
       catch (e) {
         if (attempt < this.maxAttempts) this.add(data, attempt + 1);
-        else console.error('job failed permanently', e);
+        else this.onFinalFailure?.(e, data, attempt);
       }
     }, attempt === 1 ? 0 : 2 ** attempt * 1000);
   }

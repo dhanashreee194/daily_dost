@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { Can, Ctx, Public, RequestCtx } from '../auth/decorators';
 import { DbService } from '../db/db.service';
@@ -23,7 +24,8 @@ export class WhatsappController {
   async inbound(@Req() req: Request & { rawBody?: Buffer }, @Body() body: unknown) {
     if (!this.wa.verifySignature(req.rawBody, req.headers['x-hub-signature-256'] as string)) throw new ForbiddenException();
     // ack fast; processing errors are logged, Meta retries only on non-200
-    this.wa.handleWebhook(body).catch((e) => console.error('webhook error', e));
+    const requestId = typeof req.id === 'string' ? req.id : randomUUID();
+    this.wa.handleWebhook(body, requestId).catch((e) => this.wa.reportWebhookFailure(e, requestId));
     return { ok: true };
   }
 

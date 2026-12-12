@@ -17,6 +17,12 @@ describe('A2 · environment validation', () => {
     expect(env.PORT).toBe(3000);
     expect(env.WA_GRAPH_VERSION).toBe('v21.0');
     expect(env.OFFLINE_SESSION_DAYS).toBe(14);
+    expect(env.SENTRY_DSN).toBeUndefined();
+  });
+
+  it('accepts an empty Sentry DSN in local environments and requires it in production', () => {
+    expect(loadEnv({ ...base, SENTRY_DSN: '' } as NodeJS.ProcessEnv).SENTRY_DSN).toBeUndefined();
+    expect(() => loadEnv({ ...base, NODE_ENV: 'production' } as NodeJS.ProcessEnv)).toThrow(/SENTRY_DSN/);
   });
 
   it('names every missing or malformed variable at once', () => {
