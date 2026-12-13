@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SyncRow } from '@simplecrm/shared';
-import { HttpTransport, SyncEngine, type SyncStatus } from '@simplecrm/sync';
+import { HttpTransport, SyncEngine, type InitialSyncProgress, type SyncStatus } from '@simplecrm/sync';
 import { BASE, accessTokenOf, type Sess } from '../app/session';
 import { SqliteAdapter } from './sqlite-adapter';
 
@@ -16,6 +16,7 @@ export function useSyncEngine(sess: Sess) {
   const store = useRef<SqliteAdapter | null>(null);
   const sessRef = useRef(sess); sessRef.current = sess;
   const [status, setStatus] = useState<{ s: SyncStatus; p: number }>({ s: 'idle', p: 0 });
+  const [initialSyncProgress, setInitialSyncProgress] = useState<InitialSyncProgress | null>(null);
   const [rows, setRows] = useState<Record<string, SyncRow[]>>({});
   const [ready, setReady] = useState(false);
 
@@ -28,6 +29,7 @@ export function useSyncEngine(sess: Sess) {
 
   useEffect(() => {
     let live = true;
+    setInitialSyncProgress(null);
     (async () => {
       const adapter = await SqliteAdapter.open(`crm-${sess.user.tenantId}-${sess.user.id}`);
       if (!live) return;
@@ -37,6 +39,9 @@ export function useSyncEngine(sess: Sess) {
       engine.current = new SyncEngine(adapter, transport, `mobile-${sess.user.id}`, {
         onStatus: (s, p) => setStatus({ s, p }),
         onChange: () => void reloadAll(),
+        onInitialSyncProgress: (progress) => {
+          if (live) setInitialSyncProgress(progress);
+        },
       });
       await reloadAll();
       setReady(true);
@@ -48,6 +53,7 @@ export function useSyncEngine(sess: Sess) {
   return {
     ready,
     status,
+    initialSyncProgress,
     rowsOf: <T extends SyncRow>(entity: string) => (rows[entity] ?? []) as T[],
     sync: () => engine.current?.sync().catch(() => undefined),
     create: (entity: string, data: Record<string, unknown>) => engine.current!.create(entity, data),

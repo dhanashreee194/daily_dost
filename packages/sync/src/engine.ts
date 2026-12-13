@@ -21,6 +21,12 @@ export interface Transport {
   pull(cursor: number, limit: number): Promise<PullResponse>;
 }
 
+export interface InitialSyncProgress {
+  pages: number;
+  records: number;
+  hasMore: boolean;
+}
+
 /** `upgrade` is terminal: syncing stops until the app itself is updated. */
 export type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error' | 'upgrade';
 export interface SyncEvents {
@@ -28,6 +34,8 @@ export interface SyncEvents {
   onRejected?: (m: Mutation, reason: string) => void;
   onWipe?: () => void;
   onChange?: (entity: string) => void;
+  /** Null when the initial pull completes, pauses, or is wiped. */
+  onInitialSyncProgress?: (progress: InitialSyncProgress | null) => void;
   /** A19 · This build is too old for the server. Nothing will sync until it is updated. */
   onUpgradeRequired?: (message: string) => void;
 }
@@ -96,6 +104,7 @@ export class SyncEngine {
       await this.pull();
       await this.emit('idle');
     } catch (e) {
+      this.events.onInitialSyncProgress?.(null);
       const code = (e as { code?: string })?.code;
       if (code === 'UPGRADE') {
         // Do not retry: every later attempt would fail the same way, and the outbox is safer
@@ -127,9 +136,23 @@ export class SyncEngine {
 
   private async pull() {
     let cursor = Number((await this.storage.metaGet('cursor')) ?? 0);
+    const completed = await this.storage.metaGet('initialSyncComplete');
+    const initial = completed === 'false' || (completed === undefined && cursor === 0);
+    if (completed === undefined) {
+      await this.storage.metaSet('initialSyncComplete', initial ? 'false' : 'true');
+    }
+
+    let pages = 0;
+    let records = 0;
+    if (initial) this.events.onInitialSyncProgress?.({ pages, records, hasMore: true });
+
     for (;;) {
       const res = await this.transport.pull(cursor, 500);
-      if (res.wipe) { this.events.onWipe?.(); return; }
+      if (res.wipe) {
+        this.events.onInitialSyncProgress?.(null);
+        this.events.onWipe?.();
+        return;
+      }
       const pending = await this.storage.outboxAll();
       const touched = new Set<string>();
       for (const ch of res.changes) {
@@ -146,7 +169,18 @@ export class SyncEngine {
       cursor = res.nextCursor;
       await this.storage.metaSet('cursor', String(cursor));
       touched.forEach((e) => this.events.onChange?.(e));
-      if (!res.hasMore) return;
+      if (initial) {
+        pages++;
+        records += res.changes.length;
+        this.events.onInitialSyncProgress?.({ pages, records, hasMore: res.hasMore });
+      }
+      if (!res.hasMore) {
+        if (initial) {
+          await this.storage.metaSet('initialSyncComplete', 'true');
+          this.events.onInitialSyncProgress?.(null);
+        }
+        return;
+      }
     }
   }
 }

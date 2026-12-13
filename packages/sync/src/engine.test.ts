@@ -1,7 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type { PullResponse, PushRequest, PushResponse, SyncRow } from '@simplecrm/shared';
 import { applyPatchLww } from '@simplecrm/shared';
-import { SyncEngine, type Transport } from './engine';
+import { SyncEngine, type InitialSyncProgress, type Transport } from './engine';
 import { MemoryAdapter } from './memory-adapter';
 
 /** Minimal in-memory "server" implementing the same merge rule. */
@@ -51,4 +51,102 @@ describe('SyncEngine', () => {
     expect(final.stage).toBe('Negotiation');
     expect(final.temp).toBe('Hot');
   });
+
+  it('reports indeterminate progress across every page of the first sync', async () => {
+    const progress: Array<InitialSyncProgress | null> = [];
+    let page = 0;
+    const transport: Transport = {
+      push: async () => ({ results: [], serverTime: new Date().toISOString() }),
+      pull: async () => {
+        page++;
+        return {
+          changes: [{ entity: 'leads', row: { id: `row-${page}`, _clocks: {} }, deleted: false }],
+          nextCursor: page,
+          hasMore: page === 1,
+        };
+      },
+    };
+    const storage = new MemoryAdapter();
+    const engine = new SyncEngine(storage, transport, 'progress-device', {
+      onInitialSyncProgress: (value) => progress.push(value),
+    });
+
+    await engine.sync();
+
+    expect(progress).toEqual([
+      { pages: 0, records: 0, hasMore: true },
+      { pages: 1, records: 1, hasMore: true },
+      { pages: 2, records: 2, hasMore: false },
+      null,
+    ]);
+    expect(await storage.metaGet('initialSyncComplete')).toBe('true');
+  });
+
+  it('does not report initial-sync progress after the initial pull is complete', async () => {
+    const progress: Array<InitialSyncProgress | null> = [];
+    const transport: Transport = {
+      push: async () => ({ results: [], serverTime: new Date().toISOString() }),
+      pull: async () => ({ changes: [], nextCursor: 1, hasMore: false }),
+    };
+    const storage = new MemoryAdapter();
+    const engine = new SyncEngine(storage, transport, 'completed-device', {
+      onInitialSyncProgress: (value) => progress.push(value),
+    });
+
+    await engine.sync();
+    progress.length = 0;
+    await engine.sync();
+
+    expect(progress).toEqual([]);
+    expect(await storage.metaGet('initialSyncComplete')).toBe('true');
+  });
+
+  it('clears displayed progress when the initial pull pauses on an error', async () => {
+    const progress: Array<InitialSyncProgress | null> = [];
+    const storage = new MemoryAdapter();
+    const transport: Transport = {
+      push: async () => ({ results: [], serverTime: new Date().toISOString() }),
+      pull: async () => { throw new TypeError('offline'); },
+    };
+    const engine = new SyncEngine(storage, transport, 'paused-device', {
+      onInitialSyncProgress: (value) => progress.push(value),
+    });
+
+    await expect(engine.sync()).rejects.toThrow('offline');
+
+    expect(progress).toEqual([{ pages: 0, records: 0, hasMore: true }, null]);
+    expect(await storage.metaGet('initialSyncComplete')).toBe('false');
+  });
+
+  it('dispatches a server wipe and does not apply the pull payload', async () => {
+    const storage = new MemoryAdapter();
+    const existing = { id: 'local-row', _clocks: {}, name: 'Private local data' };
+    await storage.putRow('leads', existing);
+    const onWipe = vi.fn();
+    const progress: Array<InitialSyncProgress | null> = [];
+    const transport: Transport = {
+      push: async () => ({ results: [], serverTime: new Date().toISOString() }),
+      pull: async () => ({
+        changes: [{ entity: 'leads', row: { id: 'server-row', _clocks: {} }, deleted: false }],
+        nextCursor: 99,
+        hasMore: false,
+        wipe: true,
+        protocol: 1,
+        serverTime: new Date().toISOString(),
+      }),
+    };
+    const engine = new SyncEngine(storage, transport, 'wipe-device', {
+      onWipe,
+      onInitialSyncProgress: (value) => progress.push(value),
+    });
+
+    await engine.sync();
+
+    expect(onWipe).toHaveBeenCalledOnce();
+    expect(progress).toEqual([{ pages: 0, records: 0, hasMore: true }, null]);
+    expect(await storage.getRow('leads', existing.id)).toEqual(existing);
+    expect(await storage.getRow('leads', 'server-row')).toBeUndefined();
+    expect(await storage.metaGet('cursor')).toBeUndefined();
+  });
+
 });

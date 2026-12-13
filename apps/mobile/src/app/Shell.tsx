@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { can } from '@simplecrm/shared';
 import { useSyncEngine } from '../sync/engine';
 import { t } from '../ui/theme';
@@ -36,6 +36,21 @@ export function Shell({ sess, onSignOut }: { sess: Sess; onSignOut: () => void }
             Working offline{sync.status.p ? ` · ${sync.status.p} change${sync.status.p === 1 ? '' : 's'} waiting to sync` : ' · everything is saved on this phone'}
           </Text>
         </View>)}
+      {sync.initialSyncProgress && (
+        <View
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={`Initial sync: ${sync.initialSyncProgress.records} records across ${sync.initialSyncProgress.pages} pages`}
+          accessibilityLiveRegion="polite"
+          style={{ flexDirection: 'row', alignItems: 'center', gap: t.s[2], paddingVertical: t.s[2], paddingHorizontal: t.s[4] }}
+        >
+          <ActivityIndicator size="small" color={t.brand} />
+          <Text style={{ color: t.muted, fontSize: t.text.sm }}>
+            Initial sync · {sync.initialSyncProgress.records.toLocaleString()} records · {sync.initialSyncProgress.pages} pages
+            {sync.initialSyncProgress.hasMore ? ' · loading more' : ' · finishing'}
+          </Text>
+        </View>
+      )}
 
       <View style={{ flex: 1 }}>
         <current.Screen sync={sync} onSignOut={onSignOut} openLead={setOpenLead} openLeadId={openLeadId} />
