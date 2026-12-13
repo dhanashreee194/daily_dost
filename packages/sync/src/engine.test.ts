@@ -51,4 +51,122 @@ describe('SyncEngine', () => {
     expect(final.stage).toBe('Negotiation');
     expect(final.temp).toBe('Hot');
   });
+
+  it('reports indeterminate progress across every page of the first sync', async () => {
+    const progress: unknown[] = [];
+    let page = 0;
+    const transport: Transport = {
+      push: async () => ({ results: [], serverTime: new Date().toISOString() }),
+      pull: async () => {
+        page++;
+        return {
+          changes: [{ entity: 'leads', row: { id: `row-${page}`, _clocks: {} }, deleted: false }],
+          nextCursor: page,
+          hasMore: page === 1,
+        };
+      },
+    };
+    const storage = new MemoryAdapter();
+    const engine = new SyncEngine(storage, transport, 'progress-device', {
+      onInitialSyncProgress: (value) => progress.push(value),
+    });
+
+    await engine.sync();
+
+    expect(progress).toEqual([
+      { pages: 0, records: 0, hasMore: true },
+      { pages: 1, records: 1, hasMore: true },
+      { pages: 2, records: 2, hasMore: false },
+      null,
+    ]);
+    expect(await storage.metaGet('initialSyncComplete')).toBe('true');
+  });
+
+  it('waits for durable rejection handling before removing a rejected mutation', async () => {
+    const storage = new MemoryAdapter();
+    const mutation = {
+      id: 'rejected-change',
+      entity: 'leads',
+      rowId: 'row-1',
+      op: 'upsert' as const,
+      patch: { name: 'Rejected' },
+      hlc: '0000000000001-0000-device',
+    };
+    await storage.outboxAdd(mutation);
+    const order: string[] = [];
+    const transport: Transport = {
+      push: async () => ({
+        results: [{ id: mutation.id, status: 'rejected', reason: 'invalid' }],
+        serverTime: new Date().toISOString(),
+      }),
+      pull: async () => ({ changes: [], nextCursor: 0, hasMore: false }),
+    };
+    const engine = new SyncEngine(storage, transport, 'reject-device', {
+      onRejected: async (rejected, reason) => {
+        await Promise.resolve();
+        order.push(`saved:${rejected.id}:${reason}`);
+      },
+    });
+
+    await engine.sync();
+
+    expect(order).toEqual(['saved:rejected-change:invalid']);
+    expect(await storage.outboxAll()).toEqual([]);
+  });
+
+  it('keeps a rejected mutation queued if durable rejection handling fails', async () => {
+    const storage = new MemoryAdapter();
+    const mutation = {
+      id: 'rejected-change',
+      entity: 'leads',
+      rowId: 'row-1',
+      op: 'upsert' as const,
+      patch: { name: 'Rejected' },
+      hlc: '0000000000001-0000-device',
+    };
+    await storage.outboxAdd(mutation);
+    const transport: Transport = {
+      push: async () => ({
+        results: [{ id: mutation.id, status: 'rejected', reason: 'invalid' }],
+        serverTime: new Date().toISOString(),
+      }),
+      pull: async () => ({ changes: [], nextCursor: 0, hasMore: false }),
+    };
+    const engine = new SyncEngine(storage, transport, 'reject-device', {
+      onRejected: async () => { throw new Error('IndexedDB unavailable'); },
+    });
+
+    await expect(engine.sync()).rejects.toThrow('IndexedDB unavailable');
+    expect(await storage.outboxAll()).toEqual([mutation]);
+  });
+
+  it('retries rejected edits with a new mutation ID and fresh HLC', async () => {
+    const storage = new MemoryAdapter();
+    const transport: Transport = {
+      push: async () => { throw new TypeError('offline'); },
+      pull: async () => ({ changes: [], nextCursor: 0, hasMore: false }),
+    };
+    const engine = new SyncEngine(storage, transport, 'retry-device');
+    const rejected = {
+      id: 'original-change',
+      entity: 'leads',
+      rowId: 'row-1',
+      op: 'upsert' as const,
+      patch: { name: 'Recovered' },
+      hlc: '0000000000001-0000-device',
+    };
+
+    const retryId = await engine.retryRejected(rejected, 'fresh-change');
+    const queued = await storage.outboxAll();
+
+    expect(retryId).toBe('fresh-change');
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({
+      id: 'fresh-change',
+      rowId: 'row-1',
+      patch: { name: 'Recovered' },
+    });
+    expect(queued[0]?.hlc).not.toBe(rejected.hlc);
+    expect((await storage.getRow('leads', 'row-1'))?.name).toBe('Recovered');
+  });
 });

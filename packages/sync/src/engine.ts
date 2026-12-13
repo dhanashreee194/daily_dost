@@ -21,13 +21,20 @@ export interface Transport {
   pull(cursor: number, limit: number): Promise<PullResponse>;
 }
 
+export interface InitialSyncProgress {
+  pages: number;
+  records: number;
+  hasMore: boolean;
+}
+
 /** `upgrade` is terminal: syncing stops until the app itself is updated. */
 export type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error' | 'upgrade';
 export interface SyncEvents {
   onStatus?: (s: SyncStatus, pending: number) => void;
-  onRejected?: (m: Mutation, reason: string) => void;
+  onRejected?: (m: Mutation, reason: string) => void | Promise<void>;
   onWipe?: () => void;
   onChange?: (entity: string) => void;
+  onInitialSyncProgress?: (progress: InitialSyncProgress | null) => void;
   /** A19 · This build is too old for the server. Nothing will sync until it is updated. */
   onUpgradeRequired?: (message: string) => void;
 }
@@ -63,6 +70,30 @@ export class SyncEngine {
     this.events.onChange?.(entity);
     void this.sync().catch(() => undefined);
     return next;
+  }
+
+  async retryRejected(mutation: Mutation, retryId = uuidv7()): Promise<string> {
+    await this.ready;
+    const patch = mutation.op === 'delete'
+      ? { deletedAt: new Date().toISOString() }
+      : (mutation.patch ?? {});
+    const hlc = this.hlc.next();
+    const current = (await this.storage.getRow(mutation.entity, mutation.rowId))
+      ?? { id: mutation.rowId, _clocks: {} };
+    const next = applyPatchLww(current, patch, hlc);
+    await this.storage.putRow(mutation.entity, next);
+    await this.storage.outboxAdd({
+      id: retryId,
+      entity: mutation.entity,
+      rowId: mutation.rowId,
+      op: 'upsert',
+      patch,
+      hlc,
+    });
+    await this.storage.metaSet('hlc', this.hlc.last);
+    this.events.onChange?.(mutation.entity);
+    void this.sync().catch(() => undefined);
+    return retryId;
   }
 
   create(entity: string, patch: Record<string, unknown>): Promise<SyncRow> {
@@ -118,7 +149,11 @@ export class SyncEngine {
       const res = await this.transport.push({ protocol: SYNC_PROTOCOL, deviceId: this.deviceId, mutations: batch });
       const byId = new Map(batch.map((m) => [m.id, m]));
       for (const r of res.results) {
-        if (r.status === 'rejected') this.events.onRejected?.(byId.get(r.id)!, r.reason ?? 'rejected');
+        if (r.status === 'rejected') {
+          const mutation = byId.get(r.id);
+          if (!mutation) throw new Error(`server rejected unknown mutation ${r.id}`);
+          await this.events.onRejected?.(mutation, r.reason ?? 'rejected');
+        }
       }
       // applied, duplicate and rejected are all final => drop from outbox
       await this.storage.outboxRemove(res.results.map((r) => r.id));
@@ -127,6 +162,15 @@ export class SyncEngine {
 
   private async pull() {
     let cursor = Number((await this.storage.metaGet('cursor')) ?? 0);
+    const completed = await this.storage.metaGet('initialSyncComplete');
+    const initial = completed === 'false' || (completed === undefined && cursor === 0);
+    if (completed === undefined) {
+      await this.storage.metaSet('initialSyncComplete', initial ? 'false' : 'true');
+    }
+    let pages = 0;
+    let records = 0;
+    if (initial) this.events.onInitialSyncProgress?.({ pages, records, hasMore: true });
+
     for (;;) {
       const res = await this.transport.pull(cursor, 500);
       if (res.wipe) { this.events.onWipe?.(); return; }
@@ -146,7 +190,18 @@ export class SyncEngine {
       cursor = res.nextCursor;
       await this.storage.metaSet('cursor', String(cursor));
       touched.forEach((e) => this.events.onChange?.(e));
-      if (!res.hasMore) return;
+      if (initial) {
+        pages++;
+        records += res.changes.length;
+        this.events.onInitialSyncProgress?.({ pages, records, hasMore: res.hasMore });
+      }
+      if (!res.hasMore) {
+        if (initial) {
+          await this.storage.metaSet('initialSyncComplete', 'true');
+          this.events.onInitialSyncProgress?.(null);
+        }
+        return;
+      }
     }
   }
 }
