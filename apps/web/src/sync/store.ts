@@ -6,7 +6,7 @@ import { HttpTransport, SyncEngine, type StorageAdapter, type SyncStatus } from 
 import { API_BASE, getToken, type Session } from '../app/session';
 
 interface RowRec { entity: string; id: string; row: SyncRow }
-class CrmDb extends Dexie {
+export class CrmDb extends Dexie {
   rows!: Table<RowRec, [string, string]>;
   outbox!: Table<Mutation, string>;
   meta!: Table<{ key: string; value: string }, string>;
