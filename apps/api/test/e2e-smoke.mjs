@@ -85,6 +85,22 @@ const mp = await pull(users.exec1.accessToken);
 const msg = mp.changes.find((c) => c.row.id === msgId)?.row;
 ok(msg?.status === 'failed' && msg?.error === 'whatsapp_not_connected' && msg?.direction === 'out', 'server sets direction/status, status change reaches client');
 ok(msg && msg._clocks.status, 'server-side change carries a field clock');
+{
+  const dlq = await j('/v1/admin/whatsapp/dlq?limit=5', { token: users.owner.accessToken });
+  ok(dlq.status === 200 && Array.isArray(dlq.body) && dlq.body.some((entry) => entry.message_id === msgId),
+    'owner can list tenant-scoped WhatsApp dead letters');
+  ok((await j('/v1/admin/whatsapp/dlq', { token: users.viewer.accessToken })).status === 403,
+    'viewer cannot list WhatsApp dead letters');
+  ok((await j('/v1/admin/whatsapp/dlq', { token: users.exec1.accessToken })).status === 403,
+    'sales exec cannot list WhatsApp dead letters');
+  const unknownDlqId = randomUUID();
+  ok((await j(`/v1/admin/whatsapp/dlq/${unknownDlqId}/replay`, {
+    token: users.owner.accessToken, method: 'POST',
+  })).status === 404, 'owner replay route validates tenant-local DLQ identity');
+  ok((await j(`/v1/admin/whatsapp/dlq/${unknownDlqId}/replay`, {
+    token: users.viewer.accessToken, method: 'POST',
+  })).status === 403, 'viewer cannot request a DLQ replay');
+}
 
 console.log('# webhook security');
 ok((await j('/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=vt&hub.challenge=123')).status === 200, 'verify handshake ok');

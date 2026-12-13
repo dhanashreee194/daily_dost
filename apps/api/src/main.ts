@@ -17,6 +17,7 @@ async function bootstrap() {
   initializeSentry(env);
   // rawBody: needed to verify the WhatsApp webhook HMAC
   const app = await NestFactory.create(AppModule, { rawBody: true, bufferLogs: true });
+  app.enableShutdownHooks();
   const logger = app.get(Logger);
   app.useLogger(logger);
   app.use(helmet());

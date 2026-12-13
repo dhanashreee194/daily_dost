@@ -12,7 +12,7 @@ function makeService(query: ReturnType<typeof vi.fn>) {
     tx: vi.fn(async (_tenantId: string, fn: (c: { query: typeof query }) => Promise<unknown>) =>
       fn({ query })),
   };
-  return new SyncService(db as never, {} as never, {} as never, { error: vi.fn() } as never);
+  return new SyncService(db as never, {} as never, { error: vi.fn() } as never);
 }
 
 describe('A20 · sync pull pagination', () => {
@@ -22,11 +22,10 @@ describe('A20 · sync pull pagination', () => {
   });
 
   describe('request ID propagation', () => {
-    it('carries the HTTP request ID through sync push into queued messages', async () => {
+    it('persists the HTTP request ID with the message outbox event', async () => {
       const requestId = 'req-client-1234';
       const leadId = uuidv7();
       const messageId = uuidv7();
-      const enqueue = vi.fn();
       const query = vi.fn(async (sql: string) => {
         if (sql.startsWith('insert into applied_mutations')) return { rowCount: 1, rows: [] };
         if (sql.startsWith('select * from messages')) return { rowCount: 0, rows: [] };
@@ -38,7 +37,6 @@ describe('A20 · sync pull pagination', () => {
       };
       const service = new SyncService(
         db as never,
-        { enqueue } as never,
         {} as never,
         { error: vi.fn() } as never,
       );
@@ -57,7 +55,10 @@ describe('A20 · sync pull pagination', () => {
         mutations: [mutation],
       }, requestId);
 
-      expect(enqueue).toHaveBeenCalledWith('tenant', messageId, requestId);
+      expect(query).toHaveBeenCalledWith(
+        expect.stringContaining('insert into whatsapp_job_outbox'),
+        ['tenant', messageId, requestId],
+      );
     });
   });
 

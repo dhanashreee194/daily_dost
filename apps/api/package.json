@@ -10,7 +10,8 @@
     "test": "vitest run",
     "migrate": "tsx src/db/migrate.ts",
     "seed": "tsx src/db/seed.ts",
-    "backfill:phones": "tsx src/db/backfill-phones.ts"
+    "backfill:phones": "tsx src/db/backfill-phones.ts",
+    "test:outbox:integration": "tsx test/whatsapp-outbox.integration.ts"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.7",
@@ -21,8 +22,10 @@
     "@prometheus-io/client": "^0.16.1",
     "@sentry/nestjs": "^10.30.0",
     "@simplecrm/shared": "*",
+    "bullmq": "^5.81.6",
     "dotenv": "^16.4.5",
     "helmet": "^8.0.0",
+    "ioredis": "^5.11.1",
     "jsonwebtoken": "^9.0.2",
     "libphonenumber-js": "^1.13.18",
     "nestjs-pino": "^4.4.0",
