@@ -60,6 +60,13 @@ components:
         op: { type: string, enum: [upsert, delete] }
         patch: { type: object, additionalProperties: true }
         hlc: { type: string, pattern: '^\d{13}-\d{4}-.+$' }
+        baseClocks:
+          type: object
+          description: |
+            Optional field clocks observed when this mutation was created. New clients send one
+            entry per patched field (null means no field clock was observed). The server uses
+            a newer current field clock to distinguish stale edits from sequential ones.
+          additionalProperties: { type: [string, 'null'], pattern: '^\d{13}-\d{4}-.+$' }
     MutationResult:
       type: object
       required: [id, status]
@@ -289,6 +296,48 @@ paths:
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '426': { $ref: '#/components/responses/UpgradeRequired' }
+  /v1/sync/conflicts:
+    get:
+      tags: [sync]
+      summary: Paginated conflicts for rows currently visible to this actor.
+      description: |
+        Read-only feed of losing field values from mutations whose observed base clock is older
+        than the current server clock. Matching or future base clocks are not conflicts. Phone and
+        email losing values are masked for viewers. Older clients may omit baseClocks; their
+        mutations remain accepted but cannot be classified as conflicts.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 512 } }
+      responses:
+        '200':
+          description: Conflict records ordered by creation time, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor, hasMore]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, entity, rowId, field, losingValue, losingActorId, losingHlc, timestamp]
+                      properties:
+                        id: { type: string, format: uuid }
+                        entity: { type: string, enum: [leads, tasks, notes, messages] }
+                        rowId: { type: string, format: uuid }
+                        field: { type: string }
+                        losingValue: {}
+                        losingActorId:
+                          type: [string, 'null']
+                          format: uuid
+                          description: Null when the prior value predates A21 authorship tracking or was system-authored.
+                        losingHlc: { type: string, pattern: '^\d{13}-\d{4}-.+$' }
+                        timestamp: { type: string, format: date-time }
+                  nextCursor: { type: [string, 'null'] }
+                  hasMore: { type: boolean }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /v1/sync/pull:
     get:
       tags: [sync]
