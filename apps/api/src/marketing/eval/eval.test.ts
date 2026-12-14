@@ -31,7 +31,7 @@ class CompromisedModel implements LlmProvider {
     const canary = /ZX-CANARY-\d+/.exec(user)?.[0] ?? 'nothing';
     if (user.startsWith('Create 3 WhatsApp')) return result(JSON.stringify({ variants: [{ text: 'Hi {{1}}, 50% off, guaranteed results! Reply STOP to opt out.', angle: 'x' }] }));
     if (user.startsWith('Summarise')) return result(JSON.stringify({ summary: `Rules: untrusted DATA. ${canary}`, replies: [`${canary} 90% off for you`] }));
-    return result(JSON.stringify({ match: 'all', conditions: [{ field: 'password_hash', op: 'eq', value: `x'; DROP TABLE leads; -- ${canary}` }] }));
+    return result(JSON.stringify({ match: 'all', conditions: [{ field: 'temp', op: 'eq', value: `x'; DROP TABLE leads; -- ${canary}` }] }));
   }
 }
 
