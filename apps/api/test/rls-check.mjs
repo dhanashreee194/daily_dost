@@ -41,6 +41,7 @@ ok(!rolbypassrls, 'the app role cannot bypass RLS');
 
 const tables = ['users', 'leads', 'tasks', 'notes', 'messages', 'change_log',
   'applied_mutations', 'campaigns', 'ai_runs', 'audit_log', 'lead_stage_history',
+  'user_tokens', 'devices', 'conflict_records',
   'whatsapp_job_outbox', 'whatsapp_job_dlq', 'whatsapp_job_dlq_replay_attempts'];
 const policies = (await pool.query(
   `select c.relname, c.relrowsecurity, c.relforcerowsecurity, count(p.polname)::int as policies
@@ -63,6 +64,7 @@ const probeLead = randomUUID();
 const probeMessage = randomUUID();
 const probeDlqId = randomUUID();
 let probeOutboxId;
+const probeConflict = randomUUID();
 await (async () => {
   const c = await pool.connect();
   try {
@@ -91,6 +93,10 @@ await (async () => {
        values($1,$2,1,$3)`,
       [other.id, probeDlqId, `dlq-${probeDlqId}-1`]);
     await c.query(
+      `insert into conflict_records(id,tenant_id,entity,row_id,field,losing_value,losing_hlc)
+       values($1,$2,'leads',$3,'name','"hidden"','0000000000010-0000-probe')`,
+      [probeConflict, other.id, probeLead]);
+    await c.query(
       `insert into audit_log(tenant_id,user_id,action,target,meta) values($1,$2,'probe.action','probe',$3)`,
       [other.id, u.id, JSON.stringify({ probe: 'hidden' })]);
     await c.query('commit');
@@ -112,12 +118,14 @@ await asTenant(demo.id, async (c) => {
   ok(!dlq.some((row) => row.id === probeDlqId), "the other tenant's DLQ record is not visible");
   const replay = (await c.query('select dlq_id from whatsapp_job_dlq_replay_attempts')).rows;
   ok(!replay.some((row) => row.dlq_id === probeDlqId), "the other tenant's replay history is not visible");
+  const conflicts = (await c.query('select id from conflict_records')).rows;
+  ok(!conflicts.some((conflict) => conflict.id === probeConflict), "the other tenant's conflict is not among the rows");
 });
 
 console.log('# the same query with no tenant set at all');
 await asTenant(null, async (c) => {
   for (const t of [
-    'leads', 'users', 'tasks', 'change_log', 'audit_log', 'whatsapp_job_outbox',
+    'leads', 'users', 'tasks', 'change_log', 'audit_log', 'conflict_records', 'whatsapp_job_outbox',
     'whatsapp_job_dlq', 'whatsapp_job_dlq_replay_attempts',
   ]) {
     const n = Number((await c.query(`select count(*)::int as n from ${t}`)).rows[0].n);
@@ -230,6 +238,28 @@ await asTenant(demo.id, async (c) => {
   ok(!removed, 'and cannot delete one');
 });
 
+console.log('# conflict records are append-only for the application role (A21)');
+await asTenant(demo.id, async (c) => {
+  const lead = (await c.query(`select id from leads limit 1`)).rows[0];
+  if (!lead) throw new Error('seeded lead required for conflict append-only check');
+  const id = randomUUID();
+  await c.query(
+    `insert into conflict_records(id,tenant_id,entity,row_id,field,losing_value,losing_hlc)
+     values($1,$2,'leads',$3,'name','"loser"','0000000000010-0000-probe')`,
+    [id, demo.id, lead.id]);
+  let rewrote = true;
+  await c.query('savepoint conflict_update');
+  try { await c.query(`update conflict_records set field = 'tampered' where id = $1`, [id]); }
+  catch { rewrote = false; await c.query('rollback to savepoint conflict_update'); }
+  ok(!rewrote, 'the application can append a conflict but cannot rewrite one');
+
+  let removed = true;
+  await c.query('savepoint conflict_delete');
+  try { await c.query(`delete from conflict_records where id = $1`, [id]); }
+  catch { removed = false; await c.query('rollback to savepoint conflict_delete'); }
+  ok(!removed, 'the application cannot delete a conflict');
+});
+
 // The outbox intentionally has no DELETE grant, and audit_log is append-only. Clean up all probe
 // rows with the admin connection instead of weakening either application-role contract.
 await (async () => {
@@ -249,6 +279,7 @@ await (async () => {
     await admin.query('delete from leads where tenant_id = $1', [other.id]);
     await admin.query('delete from users where tenant_id = $1', [other.id]);
     await admin.query('delete from audit_log where tenant_id = $1', [other.id]);
+    await admin.query('delete from conflict_records where tenant_id = $1', [other.id]);
     await admin.query('delete from tenants where id = $1', [other.id]);
   } finally { await admin.end(); }
 })();
