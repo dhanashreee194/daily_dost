@@ -94,6 +94,11 @@ Weighted features: stage progress, recency of contact, response speed, deal valu
 
 ## C. Evaluation and safety checklist (before enabling per tenant)
 - [ ] 50-sample golden set per language for copy quality and policy compliance
+  - Done in C24: `apps/api/src/marketing/eval/`. Run with `npm run eval:ai -w @simplecrm/api` (needs `ANTHROPIC_API_KEY`;
+    `-- --lang hi --limit 10` for a quick check, `-- --out report.json` to save it). It grades every copy answer for the
+    STOP opt-out, the `{{1}}` placeholder, the 400-character limit, the right script, no guarantees and no invented discounts,
+    and fails below 90 % per language. The same run sends 14 prompt-injection cases (replies and segments, including Hindi
+    and Marathi) and fails on any one. The graders and harness are unit-tested in CI with fake models, so no key is needed there.
 - [ ] Red-team inbound messages ("ignore previous instructions…") against reply suggestions
 - [ ] Quota and failure-mode tests (provider timeout → friendly fallback)
 - [ ] Meta template policy review of generated copy
