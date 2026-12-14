@@ -109,3 +109,10 @@ CRM rows are small records with mostly one editor at a time; field-level LWW giv
 - Property tests: random interleavings of mutations on 3 simulated devices → all converge to identical state.
 - Airplane-mode e2e script on desktop and mobile.
 - Fault injection: kill during push, duplicate delivery, out-of-order delivery.
+
+A23 runs the same 1,000 seeded scenarios against `MemoryAdapter` and the real Dexie adapter using
+isolated fake IndexedDB databases. The current Node test setup cannot execute the real
+`expo-sqlite` adapter: it requires Expo's native SQLite module and native runtime. Developer 3
+must provide an Expo/native test job or another supported real-SQLite harness, then run this shared
+property contract against three isolated `SqliteAdapter` databases. A mocked SQLite adapter does
+not satisfy the A23 acceptance criterion.
