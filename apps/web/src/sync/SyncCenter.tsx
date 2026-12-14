@@ -9,6 +9,7 @@ const STATUS_LABEL: Record<SyncStatus, string> = {
   offline: 'Offline',
   error: 'Sync problem',
   upgrade: 'Update required',
+  wiped: 'Local data cleared',
 };
 
 const REJECTION_REASON: Record<string, string> = {
@@ -61,11 +62,13 @@ export function SyncCenter() {
           {' '}Your pending changes remain saved on this device.
         </p>
       )}
-      {sync.initialSyncProgress && (
+      {sync.progress?.phase === 'initial'
+        && sync.progress.state !== 'complete'
+        && sync.progress.state !== 'wiped' && (
         <p className="sync-progress" role="status" aria-live="polite">
-          <progress aria-label="Initial sync progress" />
-          Initial sync: {sync.initialSyncProgress.records} records across {sync.initialSyncProgress.pages} pages.
-          {sync.initialSyncProgress.hasMore ? ' More pages are being loaded.' : ' Finishing…'}
+          {sync.progress.state === 'interrupted'
+            ? `Initial sync interrupted after ${sync.progress.rowsProcessed} changes at cursor ${sync.progress.cursor}.`
+            : `Initial sync: ${sync.progress.rowsProcessed} changes across ${sync.progress.pagesProcessed} pages; cursor ${sync.progress.cursor}${sync.progress.resumed ? ' · resumed' : ''}${sync.progress.hasMore ? ' · more pages are being loaded' : ''}.`}
         </p>
       )}
       {sync.rejectionRecoveryError && <p className="err" role="alert">{sync.rejectionRecoveryError}</p>}

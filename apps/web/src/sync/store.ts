@@ -2,7 +2,7 @@ import Dexie, { type Table } from 'dexie';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useSyncExternalStore } from 'react';
 import type { Mutation, SyncRow } from '@simplecrm/shared';
-import { HttpTransport, SyncEngine, type InitialSyncProgress, type StorageAdapter, type SyncStatus } from '@simplecrm/sync';
+import { HttpTransport, SyncEngine, type StorageAdapter, type SyncProgress, type SyncStatus } from '@simplecrm/sync';
 import { API_BASE, getToken, type Session } from '../app/session';
 import { RejectionInbox, type RejectionRecord } from './rejection-inbox';
 
@@ -29,6 +29,29 @@ export class DexieAdapter implements StorageAdapter {
   constructor(readonly db: CrmDb) {}
   async getRow(e: string, id: string) { return (await this.db.rows.get([e, id]))?.row; }
   async putRow(e: string, row: SyncRow) { await this.db.rows.put({ entity: e, id: row.id, row }); }
+  async putRows(e: string, rows: SyncRow[]) {
+    await this.db.rows.bulkPut(rows.map((row) => ({ entity: e, id: row.id, row })));
+  }
+  async applyPageChanges(
+    upserts: { entity: string; row: SyncRow }[],
+    deletions: { entity: string; id: string }[],
+  ) {
+    await this.db.transaction('rw', this.db.rows, async () => {
+      if (deletions.length) {
+        await this.db.rows.bulkDelete(deletions.map(({ entity, id }) => [entity, id]));
+      }
+      if (upserts.length) {
+        await this.db.rows.bulkPut(upserts.map(({ entity, row }) => ({ entity, id: row.id, row })));
+      }
+    });
+  }
+  async clearLocalData() {
+    await this.db.transaction('rw', this.db.rows, this.db.outbox, this.db.meta, async () => {
+      await this.db.rows.clear();
+      await this.db.outbox.clear();
+      await this.db.meta.clear();
+    });
+  }
   async deleteRow(e: string, id: string) { await this.db.rows.delete([e, id]); }
   async listRows(e: string) { return (await this.db.rows.where('entity').equals(e).toArray()).map((r) => r.row); }
   async outboxAdd(m: Mutation) { await this.db.outbox.put(m); }
@@ -48,7 +71,7 @@ export let engine: SyncEngine | null = null;
 export interface SyncViewState {
   status: SyncStatus;
   pending: number;
-  initialSyncProgress: InitialSyncProgress | null;
+  progress: SyncProgress | null;
   upgradeMessage: string | null;
   rejectionRecoveryError: string | null;
 }
@@ -56,7 +79,7 @@ export interface SyncViewState {
 let state: SyncViewState = {
   status: 'idle',
   pending: 0,
-  initialSyncProgress: null,
+  progress: null,
   upgradeMessage: null,
   rejectionRecoveryError: null,
 };
@@ -81,12 +104,13 @@ export function startEngine(session: Session) {
       ...state,
       status,
       pending,
+      ...(status === 'syncing' ? { progress: null } : {}),
       ...(status === 'upgrade' ? {} : { upgradeMessage: null }),
     }),
-    onInitialSyncProgress: (progress) => setState({ ...state, initialSyncProgress: progress }),
+    onProgress: (progress) => setState({ ...state, progress }),
     onUpgradeRequired: (message) => setState({ ...state, upgradeMessage: message }),
     onRejected: (mutation, reason) => rejectionInbox!.record(mutation, reason),
-    onWipe: () => void wipeLocal(),
+    onWipe: () => wipeLocal(),
   });
   recoveryReady = rejectionInbox.recoverPendingRetries().then(() => {
     setState({ ...state, rejectionRecoveryError: null });
@@ -130,7 +154,7 @@ export async function wipeLocal() {
   state = {
     status: 'idle',
     pending: 0,
-    initialSyncProgress: null,
+    progress: null,
     upgradeMessage: null,
     rejectionRecoveryError: null,
   };
