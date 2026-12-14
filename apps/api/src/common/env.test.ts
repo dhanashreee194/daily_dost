@@ -25,6 +25,12 @@ describe('A2 · environment validation', () => {
     expect(() => loadEnv({ ...base, NODE_ENV: 'production' } as NodeJS.ProcessEnv)).toThrow(/SENTRY_DSN/);
   });
 
+  it('allows metrics access without a token locally and requires a strong token in production', () => {
+    expect(loadEnv({ ...base, METRICS_TOKEN: '' } as NodeJS.ProcessEnv).METRICS_TOKEN).toBeUndefined();
+    expect(() => loadEnv({ ...base, NODE_ENV: 'production', METRICS_TOKEN: 'short' } as NodeJS.ProcessEnv))
+      .toThrow(/METRICS_TOKEN/);
+  });
+
   it('names every missing or malformed variable at once', () => {
     const bad = { ...base, ENCRYPTION_KEY: 'too-short', DATABASE_URL: undefined } as unknown as NodeJS.ProcessEnv;
     expect(() => loadEnv(bad)).toThrow(/ENCRYPTION_KEY/);

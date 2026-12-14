@@ -8,6 +8,7 @@ const sentryMock = vi.hoisted(() => ({
 vi.mock('@sentry/nestjs', () => sentryMock);
 
 import { WhatsappService } from './whatsapp.service';
+import { MetricsService } from '../metrics/metrics.service';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -21,7 +22,7 @@ describe('WhatsApp queue failure reporting', () => {
     const error = new Error('private provider response');
     const db = { tx: vi.fn().mockRejectedValue(error) };
     const log = { error: vi.fn(), warn: vi.fn() };
-    const whatsapp = new WhatsappService(db as never, log as never);
+    const whatsapp = new WhatsappService(db as never, log as never, new MetricsService());
 
     whatsapp.enqueue('tenant', 'message', requestId);
     await vi.runAllTimersAsync();
