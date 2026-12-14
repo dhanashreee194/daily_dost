@@ -5,7 +5,12 @@
   "module": "src/index.ts",
   "react-native": "src/index.ts",
   "types": "dist/index.d.ts",
-  "scripts": { "build": "tsc -p .", "typecheck": "tsc -p . --noEmit", "test": "vitest run" },
+  "scripts": {
+    "build": "tsc -p .",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "vitest run",
+    "benchmark": "npm run build -w @simplecrm/shared && npm run build -w @simplecrm/sync && node benchmark/initial-sync.mjs"
+  },
   "dependencies": { "@simplecrm/shared": "*" },
   "devDependencies": { "typescript": "^5.6.3", "vitest": "^2.1.4" }
 }
