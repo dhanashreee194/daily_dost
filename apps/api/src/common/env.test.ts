@@ -5,6 +5,7 @@ import { envSchema, loadEnv } from './env';
 
 const base = {
   DATABASE_URL: 'postgres://u:p@localhost:5432/db',
+  REDIS_URL: 'redis://localhost:6379',
   JWT_ACCESS_SECRET: 'x'.repeat(32),
   JWT_REFRESH_SECRET: 'y'.repeat(32),
   ENCRYPTION_KEY: 'a'.repeat(64),
@@ -35,6 +36,12 @@ describe('A2 · environment validation', () => {
     const bad = { ...base, ENCRYPTION_KEY: 'too-short', DATABASE_URL: undefined } as unknown as NodeJS.ProcessEnv;
     expect(() => loadEnv(bad)).toThrow(/ENCRYPTION_KEY/);
     expect(() => loadEnv(bad)).toThrow(/DATABASE_URL/);
+  });
+
+  it('requires a Redis URL with a Redis protocol', () => {
+    expect(() => loadEnv({ ...base, REDIS_URL: undefined } as unknown as NodeJS.ProcessEnv)).toThrow(/REDIS_URL/);
+    expect(() => loadEnv({ ...base, REDIS_URL: 'http://localhost:6379' } as NodeJS.ProcessEnv))
+      .toThrow(/REDIS_URL.*redis:\/\/ or rediss:\/\//);
   });
 
   it('requires an API key when the AI provider is anthropic', () => {

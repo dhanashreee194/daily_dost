@@ -7,6 +7,10 @@ import { z } from 'zod';
  */
 const hex64 = z.string().regex(/^[0-9a-f]{64}$/i, 'must be 64 hex characters (32 bytes)');
 const secret = z.string().min(16, 'must be at least 16 characters');
+const redisUrl = z.string().url().refine(
+  (value) => ['redis:', 'rediss:'].includes(new URL(value).protocol),
+  'must use redis:// or rediss://',
+);
 
 export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -18,7 +22,7 @@ export const envSchema = z.object({
   // database
   DATABASE_URL: z.string().url(),
   DATABASE_ADMIN_URL: z.string().url().optional(),
-  REDIS_URL: z.string().url().optional(),
+  REDIS_URL: redisUrl,
 
   // auth
   JWT_ACCESS_SECRET: secret,

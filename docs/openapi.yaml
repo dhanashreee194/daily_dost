@@ -879,6 +879,49 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /v1/admin/whatsapp/dlq:
+    get:
+      tags: [admin, whatsapp]
+      summary: List tenant WhatsApp dead letters. Requires `settings:manage` (owner).
+      description: Error details are sanitized and replay history contains no message bodies, credentials, or raw provider responses.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        '200':
+          description: Recent tenant-scoped dead letters with their replay history.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object, additionalProperties: true }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/admin/whatsapp/dlq/{id}/replay:
+    post:
+      tags: [admin, whatsapp]
+      summary: Request an authorized replay of an open tenant DLQ record.
+      description: Requires `settings:manage` (owner). Replays use stable attempt-specific job IDs; provider acceptance ambiguity means delivery is not exactly once.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201':
+          description: Replay intent durably recorded and eligible for dispatch.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, replayAttempt]
+                properties:
+                  id: { type: string, format: uuid }
+                  replayAttempt: { type: integer, minimum: 1 }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: No DLQ record exists for this tenant., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: The record is already replaying/resolved or its message is not eligible., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
   /webhooks/whatsapp:
     get:
       tags: [whatsapp]
