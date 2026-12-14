@@ -58,3 +58,23 @@ describe('B6 · lead form', () => {
     expect(normaliseTag('New  Delhi')).toBe('new-delhi');
   });
 });
+
+describe('C4 · editing a lead', () => {
+  it('round-trips a saved lead through the form unchanged, so an untouched save sends nothing', async () => {
+    const { leadToDraft, changedLeadFields } = await import('./lead-form');
+    const saved = {
+      name: 'Asha', company: 'Acme', phone: '+919876543210', email: null, interest: null, source: 'WhatsApp', stage: 'New',
+      temp: 'Hot', valueMinor: 15000050, currency: 'INR', nextAction: null, nextActionAt: null, note: null,
+      tags: ['vip'], waOptIn: true, ownerId: OWNER,
+    };
+    const r = draftToLeadPatch(leadToDraft(saved), ws);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(changedLeadFields(saved, r.patch)).toEqual({});
+  });
+  it('sends only what changed', async () => {
+    const { leadToDraft, changedLeadFields } = await import('./lead-form');
+    const saved = { name: 'Asha', stage: 'New', temp: 'Warm', valueMinor: 0, currency: 'INR', tags: [], waOptIn: false, ownerId: OWNER };
+    const r = draftToLeadPatch({ ...leadToDraft(saved), temp: 'Hot', phone: '98765 43210' }, ws);
+    expect(r.ok && changedLeadFields(saved, r.patch)).toEqual({ temp: 'Hot', phone: '98765 43210' });
+  });
+});

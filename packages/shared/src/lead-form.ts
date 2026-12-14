@@ -94,3 +94,29 @@ export function draftToLeadPatch(
 
   return Object.keys(errors).length ? { ok: false, errors } : { ok: true, patch: parsed.success ? parsed.data : patch };
 }
+
+/** C4 · A saved lead back into the form's strings, for editing. */
+export function leadToDraft(l: Record<string, unknown>): LeadDraft {
+  const s = (v: unknown) => (typeof v === 'string' ? v : '');
+  const at = typeof l.nextActionAt === 'string' ? new Date(l.nextActionAt) : null;
+  const local = at && !Number.isNaN(at.getTime())
+    ? new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : '';
+  const minor = typeof l.valueMinor === 'number' ? l.valueMinor : 0;
+  return {
+    name: s(l.name), company: s(l.company), phone: s(l.phone), email: s(l.email), interest: s(l.interest), source: s(l.source),
+    stage: s(l.stage), temp: s(l.temp) || 'Warm', value: minor ? (minor % 100 ? (minor / 100).toFixed(2) : String(minor / 100)) : '',
+    currency: s(l.currency) || 'INR', nextAction: s(l.nextAction), nextActionAt: local, note: s(l.note),
+    tags: Array.isArray(l.tags) ? l.tags.filter((t): t is string => typeof t === 'string') : [], waOptIn: l.waOptIn === true,
+    ownerId: s(l.ownerId),
+  };
+}
+
+/**
+ * C4 · Only the fields an edit actually changed. Sync merges per field (last writer wins on each),
+ * so sending untouched fields would overwrite a teammate's newer change to them with the stale
+ * value this form opened with.
+ */
+export function changedLeadFields(before: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  return Object.fromEntries(Object.entries(patch).filter(([k, v]) => !same(before[k], v)));
+}
