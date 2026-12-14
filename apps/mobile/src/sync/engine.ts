@@ -35,6 +35,7 @@ export function useSyncEngine(sess: Sess) {
 
   useEffect(() => {
     let live = true;
+    setProgress(null);
     (async () => {
       const adapter = await SqliteAdapter.open(dbName(sess.user));
       if (!live) return;
@@ -46,7 +47,9 @@ export function useSyncEngine(sess: Sess) {
           setStatus({ s, p });
           if (s === 'syncing') setProgress(null);
         },
-        onProgress: setProgress,
+        onProgress: (progress) => {
+          if (live) setProgress(progress);
+        },
         onChange: () => void reloadAll(),
         // A9: the account was deactivated with a wipe. App.tsx signs out and destroys the database.
         onWipe: () => { setRows({}); endSession({ wipe: true, why: 'disabled' }); },
