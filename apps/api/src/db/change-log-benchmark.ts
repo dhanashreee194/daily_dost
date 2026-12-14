@@ -72,7 +72,7 @@ async function main() {
       throw new Error('The benchmark requires a database role subject to tenant RLS.');
     }
     const migration = await client.query(`select to_regclass('sync_tenant_state') as state`);
-    if (!migration.rows[0]?.state) throw new Error('Apply migrations through 0007 before running the benchmark.');
+    if (!migration.rows[0]?.state) throw new Error('Apply migrations through 0010 before running the benchmark.');
 
     await client.query('begin');
     const tenantId: string = (await client.query(

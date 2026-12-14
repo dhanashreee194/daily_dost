@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { PullResponse, PushRequest, PushResponse, SyncRow } from '@simplecrm/shared';
 import { applyPatchLww } from '@simplecrm/shared';
-import { SyncEngine, type SyncProgress, type SyncStatus, type Transport } from './engine';
+import { SyncEngine, WriteBlocked, type SyncProgress, type SyncStatus, type Transport } from './engine';
 import { MemoryAdapter } from './memory-adapter';
 
 /** Minimal in-memory "server" implementing the same merge rule. */
@@ -27,6 +27,20 @@ class FakeServer implements Transport {
 }
 
 describe('SyncEngine', () => {
+  it('queues the field clocks observed when a mutation is made', async () => {
+    const server = new FakeServer();
+    server.online = false;
+    const storage = new MemoryAdapter();
+    const observed = '0000000000010-0000-old-device';
+    await storage.putRow('leads', { id: 'row', _clocks: { name: observed }, name: 'before' });
+    const engine = new SyncEngine(storage, server, 'new-device');
+
+    await engine.mutate('leads', 'row', { name: 'after', email: 'new@example.test' });
+
+    const [mutation] = await storage.outboxAll();
+    expect(mutation.baseClocks).toEqual({ name: observed, email: null });
+  });
+
   it('bulk inserts rows and replaces duplicate IDs within a batch', async () => {
     const adapter = new MemoryAdapter();
     await adapter.putRows('leads', [
@@ -176,6 +190,40 @@ describe('SyncEngine', () => {
     expect(await adapter.getRow('leads', 'incremental')).toBeDefined();
     expect(await adapter.metaGet('cursor')).toBe('5');
     expect(await adapter.metaGet('initialSyncCompleted')).toBe('true');
+  });
+
+  it('recognizes completed and interrupted legacy initial-sync markers', async () => {
+    const transport: Transport = {
+      async push() { return { results: [], serverTime: '' }; },
+      async pull(cursor) {
+        return { changes: [], nextCursor: cursor, hasMore: false };
+      },
+    };
+    const completedStorage = new MemoryAdapter();
+    await completedStorage.metaSet('initialSyncComplete', 'true');
+    const completedProgress: SyncProgress[] = [];
+
+    await new SyncEngine(completedStorage, transport, 'completed-client', {
+      onProgress: (event) => completedProgress.push(event),
+    }).sync();
+
+    expect(completedProgress).toEqual([]);
+
+    const interruptedStorage = new MemoryAdapter();
+    await interruptedStorage.metaSet('cursor', '2');
+    await interruptedStorage.metaSet('initialSyncComplete', 'false');
+    const resumedProgress: SyncProgress[] = [];
+
+    await new SyncEngine(interruptedStorage, transport, 'resumed-client', {
+      onProgress: (event) => resumedProgress.push(event),
+    }).sync();
+
+    expect(resumedProgress[0]).toMatchObject({
+      state: 'started',
+      cursor: 2,
+      resumed: true,
+    });
+    expect(await interruptedStorage.metaGet('initialSyncCompleted')).toBe('true');
   });
 
   it('stores a pull page atomically while retaining merges and pending edits', async () => {
@@ -545,5 +593,150 @@ describe('SyncEngine', () => {
     const final = server.rows.get(row.id)!;
     expect(final.stage).toBe('Negotiation');
     expect(final.temp).toBe('Hot');
+  });
+
+  it('reports indeterminate progress across every page of the first sync', async () => {
+    const progress: unknown[] = [];
+    let page = 0;
+    const transport: Transport = {
+      push: async () => ({ results: [], serverTime: new Date().toISOString() }),
+      pull: async () => {
+        page++;
+        return {
+          changes: [{ entity: 'leads', row: { id: `row-${page}`, _clocks: {} }, deleted: false }],
+          nextCursor: page,
+          hasMore: page === 1,
+        };
+      },
+    };
+    const storage = new MemoryAdapter();
+    const engine = new SyncEngine(storage, transport, 'progress-device', {
+      onInitialSyncProgress: (value) => progress.push(value),
+    });
+
+    await engine.sync();
+
+    expect(progress).toEqual([
+      { pages: 0, records: 0, hasMore: true },
+      { pages: 1, records: 1, hasMore: true },
+      { pages: 2, records: 2, hasMore: false },
+      null,
+    ]);
+    expect(await storage.metaGet('initialSyncComplete')).toBe('true');
+  });
+
+  it('waits for durable rejection handling before removing a rejected mutation', async () => {
+    const storage = new MemoryAdapter();
+    const mutation = {
+      id: 'rejected-change',
+      entity: 'leads',
+      rowId: 'row-1',
+      op: 'upsert' as const,
+      patch: { name: 'Rejected' },
+      hlc: '0000000000001-0000-device',
+    };
+    await storage.outboxAdd(mutation);
+    const order: string[] = [];
+    const transport: Transport = {
+      push: async () => ({
+        results: [{ id: mutation.id, status: 'rejected', reason: 'invalid' }],
+        serverTime: new Date().toISOString(),
+      }),
+      pull: async () => ({ changes: [], nextCursor: 0, hasMore: false }),
+    };
+    const engine = new SyncEngine(storage, transport, 'reject-device', {
+      onRejected: async (rejected, reason) => {
+        await Promise.resolve();
+        order.push(`saved:${rejected.id}:${reason}`);
+      },
+    });
+
+    await engine.sync();
+
+    expect(order).toEqual(['saved:rejected-change:invalid']);
+    expect(await storage.outboxAll()).toEqual([]);
+  });
+
+  it('keeps a rejected mutation queued if durable rejection handling fails', async () => {
+    const storage = new MemoryAdapter();
+    const mutation = {
+      id: 'rejected-change',
+      entity: 'leads',
+      rowId: 'row-1',
+      op: 'upsert' as const,
+      patch: { name: 'Rejected' },
+      hlc: '0000000000001-0000-device',
+    };
+    await storage.outboxAdd(mutation);
+    const transport: Transport = {
+      push: async () => ({
+        results: [{ id: mutation.id, status: 'rejected', reason: 'invalid' }],
+        serverTime: new Date().toISOString(),
+      }),
+      pull: async () => ({ changes: [], nextCursor: 0, hasMore: false }),
+    };
+    const engine = new SyncEngine(storage, transport, 'reject-device', {
+      onRejected: async () => { throw new Error('IndexedDB unavailable'); },
+    });
+
+    await expect(engine.sync()).rejects.toThrow('IndexedDB unavailable');
+    expect(await storage.outboxAll()).toEqual([mutation]);
+  });
+
+  it('retries rejected edits with a new mutation ID and fresh HLC', async () => {
+    const storage = new MemoryAdapter();
+    const transport: Transport = {
+      push: async () => { throw new TypeError('offline'); },
+      pull: async () => ({ changes: [], nextCursor: 0, hasMore: false }),
+    };
+    const engine = new SyncEngine(storage, transport, 'retry-device');
+    const rejected = {
+      id: 'original-change',
+      entity: 'leads',
+      rowId: 'row-1',
+      op: 'upsert' as const,
+      patch: { name: 'Recovered' },
+      hlc: '0000000000001-0000-device',
+    };
+
+    const retryId = await engine.retryRejected(rejected, 'fresh-change');
+    const queued = await storage.outboxAll();
+
+    expect(retryId).toBe('fresh-change');
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({
+      id: 'fresh-change',
+      rowId: 'row-1',
+      patch: { name: 'Recovered' },
+    });
+    expect(queued[0]?.hlc).not.toBe(rejected.hlc);
+    expect((await storage.getRow('leads', 'row-1'))?.name).toBe('Recovered');
+  });
+
+  it('B3 · refuses local writes while canWrite says no, and changes nothing', async () => {
+    const server = new FakeServer();
+    const store = new MemoryAdapter();
+    let reason: string | null = null;
+    const a = new SyncEngine(store, server, 'devA', { canWrite: () => reason });
+    const row = await a.create('leads', { name: 'Asha' });
+    await a.sync();
+
+    reason = 'Your offline session has ended.';
+    await expect(a.mutate('leads', row.id, { stage: 'Won' })).rejects.toBeInstanceOf(WriteBlocked);
+    await expect(a.create('leads', { name: 'Ghost' })).rejects.toThrow('Your offline session has ended.');
+    await expect(a.retryRejected({
+      id: 'rejected-change',
+      entity: 'leads',
+      rowId: row.id,
+      op: 'upsert',
+      patch: { stage: 'Won' },
+      hlc: '0000000000001-0000-device',
+    }, 'blocked-retry')).rejects.toBeInstanceOf(WriteBlocked);
+    expect((await store.getRow('leads', row.id))?.stage).toBeUndefined();
+    expect(await store.outboxAll()).toHaveLength(0);
+
+    reason = null;
+    await a.mutate('leads', row.id, { stage: 'Won' });
+    expect((await store.getRow('leads', row.id))?.stage).toBe('Won');
   });
 });

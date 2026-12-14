@@ -28,6 +28,12 @@ export interface Transport {
   pull(cursor: number, limit: number, deviceId: string, resyncAck?: string): Promise<PullResponse>;
 }
 
+export interface InitialSyncProgress {
+  pages: number;
+  records: number;
+  hasMore: boolean;
+}
+
 export interface SyncEngineOptions {
   pullPageSize?: number;
 }
@@ -45,12 +51,23 @@ export interface SyncProgress {
 }
 export interface SyncEvents {
   onStatus?: (s: SyncStatus, pending: number) => void;
+  onRejected?: (m: Mutation, reason: string) => void | Promise<void>;
   onProgress?: (progress: SyncProgress) => void;
-  onRejected?: (m: Mutation, reason: string) => void;
   onWipe?: () => void | Promise<void>;
   onChange?: (entity: string) => void;
+  onInitialSyncProgress?: (progress: InitialSyncProgress | null) => void;
   /** A19 · This build is too old for the server. Nothing will sync until it is updated. */
   onUpgradeRequired?: (message: string) => void;
+  /**
+   * B3 · Asked before every local write. Return a reason to refuse it (say, the offline session
+   * has run out), or null to allow it. A refused write changes nothing and throws WriteBlocked.
+   */
+  canWrite?: () => string | null;
+}
+
+/** B3 · Thrown by mutate/create/remove when `canWrite` refuses. `message` is for the user. */
+export class WriteBlocked extends Error {
+  readonly code = 'WRITE_BLOCKED' as const;
 }
 
 export class SyncEngine {
@@ -94,20 +111,54 @@ export class SyncEngine {
 
   /** Apply locally first, queue for push. Works offline. Returns the new row. */
   async mutate(entity: string, rowId: string, patch: Record<string, unknown>): Promise<SyncRow> {
+    const refused = this.events.canWrite?.();
+    if (refused) throw new WriteBlocked(refused);
     await this.ready;
     const next = await this.withStorageLock(async () => {
       if (this.wiping) throw new Error('Local data is being securely wiped');
       const hlc = this.hlc.next();
       const current = (await this.storage.getRow(entity, rowId)) ?? { id: rowId, _clocks: {} };
+      const baseClocks = Object.fromEntries(
+        Object.keys(patch).map((field) => [field, current._clocks[field] ?? null]),
+      );
       const updated = applyPatchLww(current, patch, hlc);
       await this.storage.putRow(entity, updated);
-      await this.storage.outboxAdd({ id: uuidv7(), entity, rowId, op: 'upsert', patch, hlc });
+      await this.storage.outboxAdd({ id: uuidv7(), entity, rowId, op: 'upsert', patch, hlc, baseClocks });
       await this.storage.metaSet('hlc', this.hlc.last);
       return updated;
     });
     this.events.onChange?.(entity);
     void this.sync().catch(() => undefined);
     return next;
+  }
+
+  async retryRejected(mutation: Mutation, retryId = uuidv7()): Promise<string> {
+    const refused = this.events.canWrite?.();
+    if (refused) throw new WriteBlocked(refused);
+    await this.ready;
+    const patch = mutation.op === 'delete'
+      ? { deletedAt: new Date().toISOString() }
+      : (mutation.patch ?? {});
+    await this.withStorageLock(async () => {
+      if (this.wiping) throw new Error('Local data is being securely wiped');
+      const hlc = this.hlc.next();
+      const current = (await this.storage.getRow(mutation.entity, mutation.rowId))
+        ?? { id: mutation.rowId, _clocks: {} };
+      const next = applyPatchLww(current, patch, hlc);
+      await this.storage.putRow(mutation.entity, next);
+      await this.storage.outboxAdd({
+        id: retryId,
+        entity: mutation.entity,
+        rowId: mutation.rowId,
+        op: 'upsert',
+        patch,
+        hlc,
+      });
+      await this.storage.metaSet('hlc', this.hlc.last);
+    });
+    this.events.onChange?.(mutation.entity);
+    void this.sync().catch(() => undefined);
+    return retryId;
   }
 
   create(entity: string, patch: Record<string, unknown>): Promise<SyncRow> {
@@ -130,7 +181,7 @@ export class SyncEngine {
   }
 
   private async emit(status: SyncStatus) {
-    this.events.onStatus?.(status, (await this.storage.outboxAll()).length);
+    this.events.onStatus?.(status, status === 'wiped' ? 0 : (await this.storage.outboxAll()).length);
   }
 
   private async runSync() {
@@ -163,7 +214,11 @@ export class SyncEngine {
       const res = await this.transport.push({ protocol: SYNC_PROTOCOL, deviceId: this.deviceId, mutations: batch });
       const byId = new Map(batch.map((m) => [m.id, m]));
       for (const r of res.results) {
-        if (r.status === 'rejected') this.events.onRejected?.(byId.get(r.id)!, r.reason ?? 'rejected');
+        if (r.status === 'rejected') {
+          const mutation = byId.get(r.id);
+          if (!mutation) throw new Error(`server rejected unknown mutation ${r.id}`);
+          await this.events.onRejected?.(mutation, r.reason ?? 'rejected');
+        }
       }
       // applied, duplicate and rejected are all final => drop from outbox
       await this.storage.outboxRemove(res.results.map((r) => r.id));
@@ -173,16 +228,20 @@ export class SyncEngine {
   private async pull(): Promise<'complete' | 'wiped'> {
     let cursor = Number((await this.storage.metaGet('cursor')) ?? 0);
     const marker = await this.storage.metaGet('initialSyncInProgress');
-    const completed = await this.storage.metaGet('initialSyncCompleted') === 'true';
+    const completionMarker = await this.storage.metaGet('initialSyncCompleted');
+    const legacyCompletionMarker = await this.storage.metaGet('initialSyncComplete');
+    const completed = completionMarker === 'true'
+      || (completionMarker === undefined && legacyCompletionMarker === 'true');
     let initial = !completed;
-    let resumed = initial && marker === 'true';
+    let resumed = initial && (marker === 'true'
+      || (completionMarker === undefined && legacyCompletionMarker === 'false'));
     if (initial && !resumed) await this.storage.metaSet('initialSyncInProgress', 'true');
     let pagesProcessed = 0;
     let rowsProcessed = 0;
     let hasMore = true;
     let localDataWiped = false;
     const reportProgress = (state: SyncProgress['state'], progressCursor = cursor) => {
-      this.events.onProgress?.({
+      const progress: SyncProgress = {
         phase: initial ? 'initial' : 'incremental',
         state,
         cursor: progressCursor,
@@ -190,7 +249,15 @@ export class SyncEngine {
         rowsProcessed,
         hasMore,
         resumed,
-      });
+      };
+      this.events.onProgress?.(progress);
+      if (initial) {
+        this.events.onInitialSyncProgress?.(
+          state === 'complete' || state === 'wiped'
+            ? null
+            : { pages: pagesProcessed, records: rowsProcessed, hasMore },
+        );
+      }
     };
 
     try {
@@ -280,6 +347,7 @@ export class SyncEngine {
           if (initial) {
             await this.storage.metaSet('initialSyncInProgress', 'false');
             await this.storage.metaSet('initialSyncCompleted', 'true');
+            await this.storage.metaSet('initialSyncComplete', 'true');
             reportProgress('complete');
           }
           return 'complete';

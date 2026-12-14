@@ -11,6 +11,9 @@ const secret = z.string().min(16, 'must be at least 16 characters');
 export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
+  SENTRY_DSN: z.preprocess((value) => value === '' ? undefined : value, z.string().url().optional()),
+  SENTRY_RELEASE: z.preprocess((value) => value === '' ? undefined : value, z.string().min(1).optional()),
+  METRICS_TOKEN: z.preprocess((value) => value === '' ? undefined : value, z.string().min(32).optional()),
 
   // database
   DATABASE_URL: z.string().url(),
@@ -23,6 +26,14 @@ export const envSchema = z.object({
   ENCRYPTION_KEY: hex64,
   OFFLINE_SESSION_DAYS: z.coerce.number().int().min(1).max(90).default(14),
 
+  // A9 · email (invites, password resets). See common/mailer.ts.
+  APP_URL: z.string().url().default('http://localhost:5173'),
+  MAILER_TRANSPORT: z.enum(['log', 'http']).default('log'),
+  MAILER_FROM: z.string().min(3).default('SimpleCRM <no-reply@localhost>'),
+  MAILER_HTTP_URL: z.string().url().optional(),
+  MAILER_HTTP_TOKEN: z.string().optional(),
+  MAILER_OUTBOX_DIR: z.string().optional(),
+
   // WhatsApp Cloud API
   WA_APP_SECRET: z.string().optional(),
   WA_VERIFY_TOKEN: z.string().optional(),
@@ -31,6 +42,11 @@ export const envSchema = z.object({
   // AI
   AI_PROVIDER: z.enum(['anthropic', 'none']).default('anthropic'),
   AI_MODEL: z.string().default('claude-sonnet-5-5'),
+  // C23 · the model for classification-style work (segments, next best action); falls back to AI_MODEL.
+  AI_MODEL_SMALL: z.string().optional(),
+  // C23 · price per token in micro-dollars, for metering ($3 / $15 per million tokens by default).
+  AI_PRICE_IN_MICRO_PER_TOKEN: z.coerce.number().nonnegative().default(3),
+  AI_PRICE_OUT_MICRO_PER_TOKEN: z.coerce.number().nonnegative().default(15),
   ANTHROPIC_API_KEY: z.string().optional(),
 
   // Local-only A22 benchmark controls; the benchmark rejects non-local database hosts.
@@ -42,7 +58,13 @@ export const envSchema = z.object({
     const add = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
     if (env.AI_PROVIDER === 'anthropic' && !env.ANTHROPIC_API_KEY)
       add('ANTHROPIC_API_KEY', 'required when AI_PROVIDER=anthropic (set AI_PROVIDER=none to disable AI)');
+    if (env.MAILER_TRANSPORT === 'http' && !env.MAILER_HTTP_URL)
+      add('MAILER_HTTP_URL', 'required when MAILER_TRANSPORT=http');
     if (env.NODE_ENV === 'production') {
+      if (!env.SENTRY_DSN) add('SENTRY_DSN', 'required in production');
+      if (!env.METRICS_TOKEN) add('METRICS_TOKEN', 'required in production to protect the metrics endpoint');
+      if (env.MAILER_TRANSPORT === 'log') add('MAILER_TRANSPORT', 'must be http in production: invite and reset links would only reach the log');
+      if (env.MAILER_OUTBOX_DIR) add('MAILER_OUTBOX_DIR', 'must not be set in production: it writes sign-in links to disk');
       if (!env.WA_APP_SECRET) add('WA_APP_SECRET', 'required in production: webhook signatures cannot be verified without it');
       if (!env.WA_VERIFY_TOKEN) add('WA_VERIFY_TOKEN', 'required in production: Meta cannot complete the webhook handshake');
       for (const k of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET'] as const)

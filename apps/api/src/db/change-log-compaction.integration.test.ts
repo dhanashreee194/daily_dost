@@ -81,7 +81,7 @@ integration('A22 change-log database integration', () => {
       throw new Error('A22 integration tests require a database role subject to RLS.');
     }
     const migration = await pool.query(`select to_regclass('sync_tenant_state') as state`);
-    if (!migration.rows[0]?.state) throw new Error('Apply migrations through 0007 before running A22 integration tests.');
+    if (!migration.rows[0]?.state) throw new Error('Apply migrations through 0010 before running A22 integration tests.');
 
     const fixture = await createTenant();
     tenantId = fixture.id;
