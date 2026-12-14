@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { FlatList, Linking, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { can, leadScore, LOST_REASONS, type SyncRow } from '@simplecrm/shared';
 import { useSession } from '../../app/session-context';
@@ -12,6 +12,25 @@ type LeadRow = SyncRow & {
   source?: string | null; stage: string; temp: string; valueMinor: number; currency?: string; note?: string | null;
   nextAction?: string | null; tags?: string[]; waOptIn?: boolean; ownerId?: string;
 };
+
+/** C9 · Every list row is the same height, so FlatList can place row 40 000 without measuring 39 999. */
+const ROW_H = 76;
+const ROW_GAP = t.s[2];
+
+type Indexed = { lead: LeadRow; hay: string; score: number };
+
+const LeadItem = memo(function LeadItem({ item, onOpen }: { item: Indexed; onOpen: (id: string) => void }) {
+  const l = item.lead;
+  return (
+    <Pressable style={{ ...card, height: ROW_H, marginBottom: ROW_GAP, justifyContent: 'center' }} accessibilityRole="button"
+      accessibilityLabel={`Open ${l.name}`} onPress={() => onOpen(l.id)}>
+      <Text numberOfLines={1} style={{ fontWeight: '700', color: t.ink }}>{l.name}</Text>
+      <Text numberOfLines={1} style={{ color: t.muted, fontSize: t.text.sm }}>
+        {[l.company, l.stage, l.temp].filter(Boolean).join(' · ')} · score {item.score}
+      </Text>
+    </Pressable>
+  );
+});
 
 const field = {
   borderWidth: 1, borderColor: t.line, borderRadius: t.r.md, padding: t.s[3],
@@ -28,10 +47,16 @@ export function LeadsScreen({ sync, openLead, openLeadId }: ScreenProps) {
   const [editing, setEditing] = useState(false);
   const all = sync.rowsOf<LeadRow>('leads');
 
-  const leads = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    return s ? all.filter((l) => `${l.name} ${l.company ?? ''} ${l.phone ?? ''} ${l.email ?? ''} ${(l.tags ?? []).join(' ')}`.toLowerCase().includes(s)) : all;
-  }, [all, q]);
+  // C9 · Search text and score are worked out once per sync, not once per keystroke or per frame.
+  const indexed = useMemo<Indexed[]>(() => all.map((l) => ({
+    lead: l,
+    hay: `${l.name} ${l.company ?? ''} ${l.phone ?? ''} ${l.email ?? ''} ${(l.tags ?? []).join(' ')}`.toLowerCase(),
+    score: leadScore(l).score,
+  })), [all]);
+  // Typing stays responsive: the filter over 50 k rows runs at lower priority than the keystroke.
+  const query = useDeferredValue(q.trim().toLowerCase());
+  const leads = useMemo(() => (query ? indexed.filter((x) => x.hay.includes(query)) : indexed), [indexed, query]);
+  const onOpen = useCallback((id: string) => openLead(id), [openLead]);
   const open = all.find((l) => l.id === openLeadId) ?? null;
 
   return (
@@ -50,14 +75,13 @@ export function LeadsScreen({ sync, openLead, openLeadId }: ScreenProps) {
 
       <FlatList
         data={leads}
-        keyExtractor={(l) => l.id}
-        renderItem={({ item: l }) => (
-          <Pressable style={card} accessibilityRole="button" accessibilityLabel={`Open ${l.name}`} onPress={() => openLead(l.id)}>
-            <Text style={{ fontWeight: '700', color: t.ink }}>{l.name}</Text>
-            <Text style={{ color: t.muted, fontSize: t.text.sm }}>
-              {[l.company, l.stage, l.temp].filter(Boolean).join(' · ')} · score {leadScore(l).score}
-            </Text>
-          </Pressable>)}
+        keyExtractor={(x) => x.lead.id}
+        renderItem={({ item }) => <LeadItem item={item} onOpen={onOpen} />}
+        getItemLayout={(_, index) => ({ length: ROW_H + ROW_GAP, offset: (ROW_H + ROW_GAP) * index, index })}
+        initialNumToRender={15}
+        maxToRenderPerBatch={20}
+        windowSize={9}
+        removeClippedSubviews
         ListEmptyComponent={<Text style={{ color: t.muted }}>
           {q ? 'Nothing matches that search.' : 'No leads yet. They appear here after the first sync.'}
         </Text>} />
