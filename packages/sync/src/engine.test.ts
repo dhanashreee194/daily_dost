@@ -27,6 +27,20 @@ class FakeServer implements Transport {
 }
 
 describe('SyncEngine', () => {
+  it('queues the field clocks observed when a mutation is made', async () => {
+    const server = new FakeServer();
+    server.online = false;
+    const storage = new MemoryAdapter();
+    const observed = '0000000000010-0000-old-device';
+    await storage.putRow('leads', { id: 'row', _clocks: { name: observed }, name: 'before' });
+    const engine = new SyncEngine(storage, server, 'new-device');
+
+    await engine.mutate('leads', 'row', { name: 'after', email: 'new@example.test' });
+
+    const [mutation] = await storage.outboxAll();
+    expect(mutation.baseClocks).toEqual({ name: observed, email: null });
+  });
+
   it('bulk inserts rows and replaces duplicate IDs within a batch', async () => {
     const adapter = new MemoryAdapter();
     await adapter.putRows('leads', [
