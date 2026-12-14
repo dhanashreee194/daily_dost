@@ -9,7 +9,7 @@ import {
 } from '@simplecrm/shared';
 import { DbService } from '../db/db.service';
 import { writeAudit } from '../common/audit';
-import { WhatsappService } from '../whatsapp/whatsapp.service';
+import { insertWhatsappJobOutbox } from '../whatsapp/whatsapp-outbox';
 import { normalizePhone } from '../common/phone';
 import { captureUnexpectedException } from '../common/sentry';
 import { errorType, sanitizeLogFields } from '../common/log-sanitizer';
@@ -86,7 +86,6 @@ function decodeCursor(cursor?: string): { value: string; id: string } | null {
 export class SyncService {
   constructor(
     private db: DbService,
-    private wa: WhatsappService,
     private settings: TenantSettingsService,
     private readonly log: PinoLogger,
   ) {}
@@ -134,13 +133,11 @@ export class SyncService {
     requestId: string = randomUUID(),
   ): Promise<PushResponse> {
     if (!protocolOk(req.protocol)) throw new UpgradeRequired(req.protocol);
-    const afterCommit: Array<() => void> = [];
     const results = await this.db.tx(tenantId, async (c) => {
       const out: MutationResult[] = [];
-      for (const m of req.mutations.slice(0, 200)) out.push(await this.applyIsolated(c, tenantId, actor, m, afterCommit, requestId));
+      for (const m of req.mutations.slice(0, 200)) out.push(await this.applyIsolated(c, tenantId, actor, m, requestId));
       return out;
     });
-    afterCommit.forEach((f) => f());
     return { results, serverTime: new Date().toISOString() };
   }
 
@@ -150,12 +147,11 @@ export class SyncService {
     tenantId: string,
     actor: Actor,
     m: Mutation,
-    after: Array<() => void>,
     requestId: string,
   ): Promise<MutationResult> {
     await c.query('savepoint m');
     try {
-      const r = await this.applyMutation(c, tenantId, actor, m, after, requestId);
+      const r = await this.applyMutation(c, tenantId, actor, m, requestId);
       await c.query('release savepoint m');
       return r;
     } catch (e) {
@@ -172,7 +168,6 @@ export class SyncService {
     tenantId: string,
     actor: Actor,
     m: Mutation,
-    after: Array<() => void> = [],
     requestId: string = randomUUID(),
   ): Promise<MutationResult> {
     const def = SYNC_ENTITIES[m.entity];
@@ -289,7 +284,7 @@ export class SyncService {
       // outbox each). Re-log the orphans now that the lead — and therefore their visibility — exists.
       await this.reassignChildren(c, tenantId, m.rowId, null, owner);
     }
-    if (m.entity === 'messages') after.push(() => this.wa.enqueue(tenantId, m.rowId, requestId));
+    if (m.entity === 'messages') await insertWhatsappJobOutbox(c, tenantId, m.rowId, requestId);
     return { id: m.id, status: 'applied' };
   }
 
