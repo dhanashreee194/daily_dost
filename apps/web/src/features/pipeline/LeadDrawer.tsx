@@ -4,6 +4,8 @@ import { engine, useRows } from '../../sync/store';
 import { useStages } from '../../app/settings-context';
 import type { Lead, Message, Note } from '../../app/types';
 import { money } from '../../ui/format';
+import { aiCall, AiError } from '../../app/ai';
+import { NextSteps } from './NextSteps';
 
 const CSW_MS = 24 * 3600 * 1000;
 
@@ -13,6 +15,8 @@ export function LeadDrawer({ id, role, userId, onClose }: { id: string; role: Ro
   const msgs = useRows<Message>('messages').filter((m) => m.leadId === id).sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
   const [note, setNote] = useState('');
   const [text, setText] = useState('');
+  const [ideas, setIdeas] = useState<{ summary: string; replies: string[] } | null>(null);
+  const [ideasMsg, setIdeasMsg] = useState('');
   const { stages, lostStage } = useStages();
   if (!lead) return null;
 
@@ -48,6 +52,7 @@ export function LeadDrawer({ id, role, userId, onClose }: { id: string; role: Ro
         </div>
 
         <div className="note"><b>Lead score: {score.score}/100</b><br /><small>{score.reasons.join(' · ')}</small></div>
+        <NextSteps lead={lead as never} />
         <div className="note"><b>Next action</b><br />{lead.nextAction ?? '—'}
           {lead.nextAction && can(role, 'task:create') && <><br /><br />
             <button className="btn primary" onClick={() => engine!.create('tasks', { title: lead.nextAction, dueAt: new Date(Date.now() + 3600_000).toISOString(), priority: 'normal', status: 'open', assigneeId: userId, leadId: id })}>Make this a task</button></>}
@@ -63,6 +68,24 @@ export function LeadDrawer({ id, role, userId, onClose }: { id: string; role: Ro
               <input value={text} onChange={(e) => setText(e.target.value)} placeholder={inWindow ? 'Type a reply…' : 'Outside 24h window: use a template'} disabled={!inWindow} aria-label="Message" />
               <button className="btn primary" disabled={!inWindow}>Send</button>
             </form>)}
+          {can(role, 'message:send') && msgs.length > 0 && (
+            <div style={{ marginTop: 8 }}>
+              <button className="btn ghost" onClick={async () => {
+                setIdeasMsg(''); setIdeas(null);
+                try { setIdeas(await aiCall('/v1/marketing/ai/reply-suggestions', { leadId: id })); }
+                catch (e) { setIdeasMsg(e instanceof AiError ? e.message : 'Could not get reply ideas.'); }
+              }}>Suggest replies</button>
+              {ideasMsg && <div><small>{ideasMsg}</small></div>}
+              {ideas && (
+                <div aria-live="polite"><small>{ideas.summary}</small>
+                  {ideas.replies.map((r) => (
+                    <div key={r} className="row-inline" style={{ marginTop: 6 }}>
+                      <span style={{ flex: 1 }}>{r}</span>
+                      <button className="btn" disabled={!inWindow} onClick={() => setText(r)}>Use</button>
+                    </div>))}
+                  <small>Ideas only: you edit and send.</small>
+                </div>)}
+            </div>)}
           {!inWindow && <small>Free-form replies are allowed for 24h after the customer messages. Template sending is available from Marketing.</small>}
         </div>
 
