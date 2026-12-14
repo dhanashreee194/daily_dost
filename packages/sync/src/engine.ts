@@ -98,9 +98,12 @@ export class SyncEngine {
       if (this.wiping) throw new Error('Local data is being securely wiped');
       const hlc = this.hlc.next();
       const current = (await this.storage.getRow(entity, rowId)) ?? { id: rowId, _clocks: {} };
+      const baseClocks = Object.fromEntries(
+        Object.keys(patch).map((field) => [field, current._clocks[field] ?? null]),
+      );
       const updated = applyPatchLww(current, patch, hlc);
       await this.storage.putRow(entity, updated);
-      await this.storage.outboxAdd({ id: uuidv7(), entity, rowId, op: 'upsert', patch, hlc });
+      await this.storage.outboxAdd({ id: uuidv7(), entity, rowId, op: 'upsert', patch, hlc, baseClocks });
       await this.storage.metaSet('hlc', this.hlc.last);
       return updated;
     });
