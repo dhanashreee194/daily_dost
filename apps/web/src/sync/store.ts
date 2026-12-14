@@ -3,13 +3,13 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useSyncExternalStore } from 'react';
 import type { Mutation, SyncRow } from '@simplecrm/shared';
 import { HttpTransport, SyncEngine, type StorageAdapter, type SyncProgress, type SyncStatus } from '@simplecrm/sync';
-import { API_BASE, getToken, type Session } from '../app/session';
+import { API_BASE, getToken, type Session, WIPE_EVENT } from '../app/session';
 
 /** `parent` is the lead a note, message or task hangs off, indexed so a lead's own rows are one lookup (B28). */
 interface RowRec { entity: string; id: string; row: SyncRow; parent?: string }
 const parentOf = (row: SyncRow) => (typeof row.leadId === 'string' ? row.leadId : undefined);
 
-class CrmDb extends Dexie {
+export class CrmDb extends Dexie {
   rows!: Table<RowRec, [string, string]>;
   outbox!: Table<Mutation, string>;
   meta!: Table<{ key: string; value: string }, string>;
@@ -85,6 +85,9 @@ export function startEngine(session: Session) {
     onStatus: (status, pending) => setState({ ...state, status, pending, progress: status === 'syncing' ? null : state.progress }),
     onProgress: (progress) => setState({ ...state, progress }),
     onRejected: (m, reason) => rejections.push(`${m.entity} change was rejected (${reason})`),
+    // A9: the engine clears the local rows (A20); this also signs out, or the UI would sit on an
+    // empty database. App.tsx does both.
+    onWipe: () => { window.dispatchEvent(new Event(WIPE_EVENT)); },
   });
   // ask the browser not to evict our data
   void navigator.storage?.persist?.();
