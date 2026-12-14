@@ -2,9 +2,15 @@ import * as SQLite from 'expo-sqlite';
 import type { Mutation, SyncRow } from '@simplecrm/shared';
 import type { StorageAdapter } from '@simplecrm/sync';
 
+/** The lead a note, message or task hangs off, kept in its own indexed column (C9). */
+const parentOf = (row: SyncRow) => (typeof row.leadId === 'string' ? row.leadId : null);
+
+const UPSERT = 'INSERT OR REPLACE INTO rows(entity,id,json,parent) VALUES(?,?,?,?)';
+
 /**
- * SQLite StorageAdapter for mobile. Rows are stored as JSON per (entity,id): simple and fast enough
- * for tens of thousands of rows; promote hot fields to indexed columns in M4 if needed.
+ * SQLite StorageAdapter for mobile. Rows are stored as JSON per (entity,id), plus a `parent` column
+ * so a lead's own notes, tasks and messages are one indexed lookup instead of a scan (C9).
+ * Bulk writes reuse one prepared statement inside one transaction: 50 k rows is one fsync, not 50 k.
  * Production: open with SQLCipher (expo-sqlite `useSQLCipher` config plugin) and keep the key in SecureStore.
  */
 export class SqliteAdapter implements StorageAdapter {
@@ -14,11 +20,28 @@ export class SqliteAdapter implements StorageAdapter {
     const db = await SQLite.openDatabaseAsync(`${name}.db`);
     await db.execAsync(`
       PRAGMA journal_mode = WAL;
-      CREATE TABLE IF NOT EXISTS rows (entity TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY (entity, id));
+      PRAGMA synchronous = NORMAL;
+      CREATE TABLE IF NOT EXISTS rows (entity TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, parent TEXT, PRIMARY KEY (entity, id));
       CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
+    await SqliteAdapter.migrate(db);
     return new SqliteAdapter(db);
+  }
+
+  /** C9 · Databases made before the `parent` column get it, filled from the stored JSON, once. */
+  private static async migrate(db: SQLite.SQLiteDatabase) {
+    const v = (await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'))?.user_version ?? 0;
+    if (v >= 1) return;
+    const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(rows)');
+    await db.withExclusiveTransactionAsync(async (tx) => {
+      if (!cols.some((c) => c.name === 'parent')) await tx.execAsync('ALTER TABLE rows ADD COLUMN parent TEXT');
+      await tx.execAsync(`
+        UPDATE rows SET parent = json_extract(json, '$.leadId') WHERE parent IS NULL AND json_type(json, '$.leadId') = 'text';
+        CREATE INDEX IF NOT EXISTS rows_entity_parent ON rows(entity, parent) WHERE parent IS NOT NULL;
+        PRAGMA user_version = 1;
+      `);
+    });
   }
 
   /**
@@ -37,19 +60,15 @@ export class SqliteAdapter implements StorageAdapter {
     return r ? (JSON.parse(r.json) as SyncRow) : undefined;
   }
   async putRow(e: string, row: SyncRow) {
-    await this.db.runAsync('INSERT OR REPLACE INTO rows(entity,id,json) VALUES(?,?,?)', e, row.id, JSON.stringify(row));
+    await this.db.runAsync(UPSERT, e, row.id, JSON.stringify(row), parentOf(row));
   }
   async putRows(e: string, rows: SyncRow[]) {
     if (!rows.length) return;
     await this.db.withExclusiveTransactionAsync(async (transaction) => {
-      for (const row of rows) {
-        await transaction.runAsync(
-          'INSERT OR REPLACE INTO rows(entity,id,json) VALUES(?,?,?)',
-          e,
-          row.id,
-          JSON.stringify(row),
-        );
-      }
+      const upsert = await transaction.prepareAsync(UPSERT);
+      try {
+        for (const row of rows) await upsert.executeAsync(e, row.id, JSON.stringify(row), parentOf(row));
+      } finally { await upsert.finalizeAsync(); }
     });
   }
   async applyPageChanges(
@@ -58,16 +77,14 @@ export class SqliteAdapter implements StorageAdapter {
   ) {
     if (!upserts.length && !deletions.length) return;
     await this.db.withExclusiveTransactionAsync(async (transaction) => {
-      for (const { entity, id } of deletions) {
-        await transaction.runAsync('DELETE FROM rows WHERE entity=? AND id=?', entity, id);
-      }
-      for (const { entity, row } of upserts) {
-        await transaction.runAsync(
-          'INSERT OR REPLACE INTO rows(entity,id,json) VALUES(?,?,?)',
-          entity,
-          row.id,
-          JSON.stringify(row),
-        );
+      const del = await transaction.prepareAsync('DELETE FROM rows WHERE entity=? AND id=?');
+      const upsert = await transaction.prepareAsync(UPSERT);
+      try {
+        for (const { entity, id } of deletions) await del.executeAsync(entity, id);
+        for (const { entity, row } of upserts) await upsert.executeAsync(entity, row.id, JSON.stringify(row), parentOf(row));
+      } finally {
+        await del.finalizeAsync();
+        await upsert.finalizeAsync();
       }
     });
   }
@@ -82,12 +99,21 @@ export class SqliteAdapter implements StorageAdapter {
   async listRows(e: string) {
     return (await this.db.getAllAsync<{ json: string }>('SELECT json FROM rows WHERE entity=?', e)).map((r) => JSON.parse(r.json) as SyncRow);
   }
+  /** C9 · One lead's notes, tasks or messages, through the (entity, parent) index. */
+  async listChildren(e: string, parent: string) {
+    return (await this.db.getAllAsync<{ json: string }>('SELECT json FROM rows WHERE entity=? AND parent=?', e, parent))
+      .map((r) => JSON.parse(r.json) as SyncRow);
+  }
   async outboxAdd(m: Mutation) { await this.db.runAsync('INSERT OR REPLACE INTO outbox(id,json) VALUES(?,?)', m.id, JSON.stringify(m)); }
   async outboxAll() {
     return (await this.db.getAllAsync<{ json: string }>('SELECT json FROM outbox ORDER BY id')).map((r) => JSON.parse(r.json) as Mutation);
   }
   async outboxRemove(ids: string[]) {
-    for (const id of ids) await this.db.runAsync('DELETE FROM outbox WHERE id=?', id);
+    if (!ids.length) return;
+    await this.db.withExclusiveTransactionAsync(async (transaction) => {
+      const del = await transaction.prepareAsync('DELETE FROM outbox WHERE id=?');
+      try { for (const id of ids) await del.executeAsync(id); } finally { await del.finalizeAsync(); }
+    });
   }
   async metaGet(k: string) { return (await this.db.getFirstAsync<{ value: string }>('SELECT value FROM meta WHERE key=?', k))?.value; }
   async metaSet(k: string, v: string) { await this.db.runAsync('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)', k, v); }
