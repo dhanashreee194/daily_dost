@@ -9,4 +9,5 @@ export * from './segment';
 export * from './lead-query';
 export * from './uuid';
 export * from './won-lost';
+export * from './lead-form';
 export * from './lead-360';
