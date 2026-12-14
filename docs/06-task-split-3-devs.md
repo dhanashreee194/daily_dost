@@ -626,3 +626,17 @@ green on both jobs for #4 and #5.
 - **The index on `audit_log` is built `concurrently`**, which needed `migrate.ts` to honour
   `-- migrate:no-transaction` on a file's first line. Such a migration must be safe to re-run: a
   failed concurrent build leaves an invalid index, and the statement uses `if not exists`.
+
+## S3 (part) — B5 on `Dev2/b5-lead-list` (from main; independent of the auth PRs)
+
+| Task | Owner | What landed |
+|---|---|---|
+| **B5** | Dev 2 | The lead list gets search (the shell's box now also matches phone, email and tags), filters by stage, temperature, source, tags (a lead must carry all chosen), owner and a date range on *added* or *changed*, six sorts (stage follows the tenant's pipeline order, not the alphabet), and saved views per person. The query lives in the URL, so a reload, a bookmark or a shared link shows the same list; a bare Leads URL restores the last query used. Rows are virtualised (`ui/VirtualList.tsx`, fixed row height, overscan): only the rows in view are in the DOM. Everything runs on the device's own copy, so it works offline. The rules are plain data and pure functions in `@simplecrm/shared` (`lead-query.ts`) so the mobile list (C4) can use the same ones. |
+
+**Dates without columns** — client rows carry no `created_at` / `updated_at`; the field clocks do. The earliest
+clock is when the row was first written, the latest when it last changed (`rowTimes`).
+
+**Verified** — 10 unit tests on the query (filters, search, both date fields, all sorts, URL round-trip,
+malformed URLs, and 50,000 leads filtered and sorted inside the test's budget); web typecheck and build in CI.
+**Not measured in a browser**: "60 fps at 50 k" is B28's to measure and record. Owner names appear only for
+people who can manage users (it is the only user list the API offers); everyone else filters by "Me" or "Anyone".
