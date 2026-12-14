@@ -58,6 +58,11 @@ sync():  push outbox in order (batches of 100) → on applied remove from outbox
 ```
 Pending local edits are re-applied over pulled rows, so a pull never "un-does" something the user typed offline.
 
+Initial pulls persist an `initialSyncInProgress` marker and the numeric cursor after each atomic page
+application. A restarted client resumes from that cursor and reports per-attempt page/change counts,
+cursor, and whether the run resumed; the pull API does not provide a total for percentage progress.
+Explicit remote wipes securely clear local rows, outbox, and sync metadata before reporting the wiped state.
+
 ## 4. Conflicts and edge cases
 | Case | Behaviour |
 |---|---|
