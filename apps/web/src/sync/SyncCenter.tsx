@@ -18,6 +18,7 @@ const REJECTION_REASON: Record<string, string> = {
   clock: 'This change has an invalid or out-of-date clock.',
   unknown_entity: 'This change uses data the server does not recognize.',
   scope: 'You no longer have access to the record.',
+  offline_expired: "This change was not saved because this computer's offline window expired. Connect before making it again.",
 };
 
 export function syncStatusLabel(status: SyncStatus): string {

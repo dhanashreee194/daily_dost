@@ -57,6 +57,16 @@ export interface SyncEvents {
   onInitialSyncProgress?: (progress: InitialSyncProgress | null) => void;
   /** A19 · This build is too old for the server. Nothing will sync until it is updated. */
   onUpgradeRequired?: (message: string) => void;
+  /**
+   * B3 · Asked before every local write. Return a reason to refuse it (say, the offline session
+   * has run out), or null to allow it. A refused write changes nothing and throws WriteBlocked.
+   */
+  canWrite?: () => string | null;
+}
+
+/** B3 · Thrown by mutate/create/remove when `canWrite` refuses. `message` is for the user. */
+export class WriteBlocked extends Error {
+  readonly code = 'WRITE_BLOCKED' as const;
 }
 
 export class SyncEngine {
@@ -100,14 +110,19 @@ export class SyncEngine {
 
   /** Apply locally first, queue for push. Works offline. Returns the new row. */
   async mutate(entity: string, rowId: string, patch: Record<string, unknown>): Promise<SyncRow> {
+    const refused = this.events.canWrite?.();
+    if (refused) throw new WriteBlocked(refused);
     await this.ready;
     const next = await this.withStorageLock(async () => {
       if (this.wiping) throw new Error('Local data is being securely wiped');
       const hlc = this.hlc.next();
       const current = (await this.storage.getRow(entity, rowId)) ?? { id: rowId, _clocks: {} };
+      const baseClocks = Object.fromEntries(
+        Object.keys(patch).map((field) => [field, current._clocks[field] ?? null]),
+      );
       const updated = applyPatchLww(current, patch, hlc);
       await this.storage.putRow(entity, updated);
-      await this.storage.outboxAdd({ id: uuidv7(), entity, rowId, op: 'upsert', patch, hlc });
+      await this.storage.outboxAdd({ id: uuidv7(), entity, rowId, op: 'upsert', patch, hlc, baseClocks });
       await this.storage.metaSet('hlc', this.hlc.last);
       return updated;
     });
@@ -117,6 +132,8 @@ export class SyncEngine {
   }
 
   async retryRejected(mutation: Mutation, retryId = uuidv7()): Promise<string> {
+    const refused = this.events.canWrite?.();
+    if (refused) throw new WriteBlocked(refused);
     await this.ready;
     const patch = mutation.op === 'delete'
       ? { deletedAt: new Date().toISOString() }

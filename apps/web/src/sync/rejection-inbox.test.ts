@@ -50,6 +50,32 @@ describe('RejectionInbox', () => {
     expect(await upgraded.rejections.toArray()).toEqual([]);
   });
 
+  it('upgrades the lead-child index from the prior schema while adding rejection storage', async () => {
+    const name = `rejection-inbox-parent-index-${crypto.randomUUID()}`;
+    const legacy = new Dexie(name);
+    legacy.version(1).stores({ rows: '[entity+id], entity', outbox: 'id', meta: 'key' });
+    legacy.version(2).stores({
+      rows: '[entity+id], entity, [entity+parent]',
+      outbox: 'id',
+      meta: 'key',
+    });
+    await legacy.open();
+    await legacy.table('rows').put({
+      entity: 'notes',
+      id: 'note-1',
+      row: { id: 'note-1', leadId: 'lead-1', _clocks: {} },
+    });
+    legacy.close();
+
+    const upgraded = new CrmDb(name);
+    databases.push(upgraded);
+    await upgraded.open();
+
+    expect(await upgraded.rows.where('[entity+parent]').equals(['notes', 'lead-1']).first())
+      .toMatchObject({ id: 'note-1', parent: 'lead-1' });
+    expect(await upgraded.rejections.toArray()).toEqual([]);
+  });
+
   it('persists rejected mutations with their reason for recovery after reopening', async () => {
     const { db, inbox } = createInbox();
     await db.open();

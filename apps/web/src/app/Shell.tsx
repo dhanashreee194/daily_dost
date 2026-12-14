@@ -10,6 +10,7 @@ import { CommandPalette, type Command } from './CommandPalette';
 import { useOpenLead, useSearchQuery } from './navigation';
 import { ROUTES } from './routes';
 import { useSession } from './session-context';
+import { OfflineBanner } from './OfflineBanner';
 
 /**
  * B2 · App shell: role-aware nav, search, sync status, modals and the command palette.
@@ -66,6 +67,7 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
           </div>
         </header>
 
+        <OfflineBanner />
         <Suspense fallback={<div className="empty">Loading…</div>}>
           <Routes>
             {nav.map((r) => <Route key={r.path} path={r.path} element={<r.Component />} />)}
