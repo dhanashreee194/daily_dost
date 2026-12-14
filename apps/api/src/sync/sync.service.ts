@@ -1,4 +1,6 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { PinoLogger } from 'nestjs-pino';
 import { isDeepStrictEqual } from 'node:util';
 import type { PoolClient } from 'pg';
 import {
@@ -12,6 +14,8 @@ import { DevicesService } from '../auth/devices.service';
 import { maskViewerSensitiveFields } from '../common/masking';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { normalizePhone } from '../common/phone';
+import { captureUnexpectedException } from '../common/sentry';
+import { errorType, sanitizeLogFields } from '../common/log-sanitizer';
 import { TenantSettingsService } from '../tenant/tenant-settings.service';
 import { logChange, rowToSync, serverClock, serverInsert, serverUpdate, toCol } from './row-store';
 
@@ -146,8 +150,13 @@ function decodeCursor(cursor?: string): { value: string; id: string } | null {
 
 @Injectable()
 export class SyncService {
-  private log = new Logger('sync');
-  constructor(private db: DbService, private wa: WhatsappService, private settings: TenantSettingsService, private devices: DevicesService) {}
+  constructor(
+    private db: DbService,
+    private wa: WhatsappService,
+    private settings: TenantSettingsService,
+    private devices: DevicesService,
+    private readonly log: PinoLogger,
+  ) {}
 
   /** Read conflicts only for target rows currently visible to this actor. */
   async listConflicts(tenantId: string, actor: Actor, limit = 50, cursor?: string): Promise<ConflictPage> {
@@ -269,7 +278,12 @@ export class SyncService {
   }
 
   // ------------------------------------------------------------------ PUSH
-  async push(tenantId: string, actor: Actor, req: { protocol: number; deviceId: string; mutations: Mutation[] }): Promise<PushResponse> {
+  async push(
+    tenantId: string,
+    actor: Actor,
+    req: { protocol: number; deviceId: string; mutations: Mutation[] },
+    requestId: string = randomUUID(),
+  ): Promise<PushResponse> {
     if (!protocolOk(req.protocol)) throw new UpgradeRequired(req.protocol);
     const afterCommit: Array<() => void> = [];
     const results = await this.db.tx(tenantId, async (c) => {
@@ -281,7 +295,7 @@ export class SyncService {
         let wall = NaN;
         try { wall = parseHlc(m.hlc).wall; } catch { /* applyMutation rejects it as invalid */ }
         if (Number.isFinite(wall) && lapsed(wall)) { out.push({ id: m.id, status: 'rejected', reason: 'offline_expired' }); continue; }
-        out.push(await this.applyIsolated(c, tenantId, actor, m, afterCommit));
+        out.push(await this.applyIsolated(c, tenantId, actor, m, afterCommit, requestId));
       }
       return out;
     });
@@ -290,21 +304,36 @@ export class SyncService {
   }
 
   /** Each mutation runs in a savepoint so one bad mutation cannot poison the batch. */
-  private async applyIsolated(c: PoolClient, tenantId: string, actor: Actor, m: Mutation, after: Array<() => void>): Promise<MutationResult> {
+  private async applyIsolated(
+    c: PoolClient,
+    tenantId: string,
+    actor: Actor,
+    m: Mutation,
+    after: Array<() => void>,
+    requestId: string,
+  ): Promise<MutationResult> {
     await c.query('savepoint m');
     try {
-      const r = await this.applyMutation(c, tenantId, actor, m, after);
+      const r = await this.applyMutation(c, tenantId, actor, m, after, requestId);
       await c.query('release savepoint m');
       return r;
     } catch (e) {
       await c.query('rollback to savepoint m');
-      this.log.error(`mutation ${m.id} failed: ${(e as Error).message}`);
+      this.log.error(sanitizeLogFields({ event: 'sync.mutation.failed', requestId, errorType: errorType(e) }));
+      captureUnexpectedException(e, { requestId, operation: 'sync_mutation' });
       return { id: m.id, status: 'rejected', reason: 'invalid' };
     }
   }
 
   /** Shared by /sync/push and REST writes. Server is authoritative for permissions + validation. */
-  async applyMutation(c: PoolClient, tenantId: string, actor: Actor, m: Mutation, after: Array<() => void> = []): Promise<MutationResult> {
+  async applyMutation(
+    c: PoolClient,
+    tenantId: string,
+    actor: Actor,
+    m: Mutation,
+    after: Array<() => void> = [],
+    requestId: string = randomUUID(),
+  ): Promise<MutationResult> {
     const def = SYNC_ENTITIES[m.entity];
     if (!def) return { id: m.id, status: 'rejected', reason: 'unknown_entity' };
     // A12: server-written entities (stage history) are pull-only. Checked before the idempotency
@@ -454,7 +483,7 @@ export class SyncService {
       // outbox each). Re-log the orphans now that the lead — and therefore their visibility — exists.
       await this.reassignChildren(c, tenantId, m.rowId, null, owner);
     }
-    if (m.entity === 'messages') after.push(() => this.wa.enqueue(tenantId, m.rowId));
+    if (m.entity === 'messages') after.push(() => this.wa.enqueue(tenantId, m.rowId, requestId));
     return { id: m.id, status: 'applied' };
   }
 

@@ -1,6 +1,7 @@
-import { Body, Controller, Get, HttpException, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpException, Post, Query, UseInterceptors } from '@nestjs/common';
 import { z } from 'zod';
 import { AllowWipe, Ctx, RequestCtx } from '../auth/decorators';
+import { SyncMetricsInterceptor } from '../metrics/sync-metrics.interceptor';
 import { SyncService, UpgradeRequired } from './sync.service';
 
 const pushSchema = z.object({
@@ -37,13 +38,14 @@ export const pullQuerySchema = z.object({
 });
 
 @Controller('v1/sync')
+@UseInterceptors(SyncMetricsInterceptor)
 export class SyncController {
   constructor(private sync: SyncService) {}
 
   @Post('push')
   async push(@Ctx() ctx: RequestCtx, @Body() body: unknown) {
     const req = pushSchema.parse(body);
-    try { return await this.sync.push(ctx.tenantId, ctx.actor, req); }
+    try { return await this.sync.push(ctx.tenantId, ctx.actor, req, ctx.requestId); }
     catch (e) { throw asHttp(e); }
   }
 

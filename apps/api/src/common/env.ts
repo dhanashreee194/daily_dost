@@ -11,6 +11,9 @@ const secret = z.string().min(16, 'must be at least 16 characters');
 export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
+  SENTRY_DSN: z.preprocess((value) => value === '' ? undefined : value, z.string().url().optional()),
+  SENTRY_RELEASE: z.preprocess((value) => value === '' ? undefined : value, z.string().min(1).optional()),
+  METRICS_TOKEN: z.preprocess((value) => value === '' ? undefined : value, z.string().min(32).optional()),
 
   // database
   DATABASE_URL: z.string().url(),
@@ -53,6 +56,8 @@ export const envSchema = z.object({
     if (env.MAILER_TRANSPORT === 'http' && !env.MAILER_HTTP_URL)
       add('MAILER_HTTP_URL', 'required when MAILER_TRANSPORT=http');
     if (env.NODE_ENV === 'production') {
+      if (!env.SENTRY_DSN) add('SENTRY_DSN', 'required in production');
+      if (!env.METRICS_TOKEN) add('METRICS_TOKEN', 'required in production to protect the metrics endpoint');
       if (env.MAILER_TRANSPORT === 'log') add('MAILER_TRANSPORT', 'must be http in production: invite and reset links would only reach the log');
       if (env.MAILER_OUTBOX_DIR) add('MAILER_OUTBOX_DIR', 'must not be set in production: it writes sign-in links to disk');
       if (!env.WA_APP_SECRET) add('WA_APP_SECRET', 'required in production: webhook signatures cannot be verified without it');
