@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 import type { Mutation, SyncRow } from '@simplecrm/shared';
 import { HttpTransport, SyncEngine, type StorageAdapter, type SyncProgress, type SyncStatus } from '@simplecrm/sync';
 import { API_BASE, getToken, type Session, WIPE_EVENT, writeRefusal } from '../app/session';
+import { RejectionInbox, type RejectionRecord } from './rejection-inbox';
 
 /** `parent` is the lead a note, message or task hangs off, indexed so a lead's own rows are one lookup (B28). */
 interface RowRec { entity: string; id: string; row: SyncRow; parent?: string }
@@ -13,13 +14,22 @@ export class CrmDb extends Dexie {
   rows!: Table<RowRec, [string, string]>;
   outbox!: Table<Mutation, string>;
   meta!: Table<{ key: string; value: string }, string>;
+  rejections!: Table<RejectionRecord, string>;
   constructor(name: string) {
     super(name);
     this.version(1).stores({ rows: '[entity+id], entity', outbox: 'id', meta: 'key' });
-    // B28: opening a lead read every note and message on the device and filtered them in
-    // memory. The compound index answers "this lead's notes" directly. Existing rows are
-    // back-filled once, on the first open after the upgrade.
-    this.version(2).stores({ rows: '[entity+id], entity, [entity+parent]', outbox: 'id', meta: 'key' })
+    this.version(2).stores({
+      rows: '[entity+id], entity',
+      outbox: 'id',
+      meta: 'key',
+      rejections: 'id, status, createdAt',
+    });
+    this.version(3).stores({
+      rows: '[entity+id], entity, [entity+parent]',
+      outbox: 'id',
+      meta: 'key',
+      rejections: 'id, status, createdAt',
+    })
       .upgrade((tx) => tx.table('rows').toCollection().modify((r: RowRec) => { const p = parentOf(r.row); if (p) r.parent = p; }));
   }
 }
@@ -64,18 +74,36 @@ export class DexieAdapter implements StorageAdapter {
 
 let db: CrmDb | null = null;
 let adapter: DexieAdapter | null = null;
+let rejectionInbox: RejectionInbox | null = null;
+let recoveryReady: Promise<void> = Promise.resolve();
 export let engine: SyncEngine | null = null;
 
 // ---- sync status as an external store (for the status bar)
-let state: { status: SyncStatus; pending: number; progress: SyncProgress | null } = {
+export interface SyncViewState {
+  status: SyncStatus;
+  pending: number;
+  progress: SyncProgress | null;
+  upgradeMessage: string | null;
+  rejectionRecoveryError: string | null;
+}
+
+let state: SyncViewState = {
   status: 'idle',
   pending: 0,
   progress: null,
+  upgradeMessage: null,
+  rejectionRecoveryError: null,
 };
 const listeners = new Set<() => void>();
-const setState = (s: typeof state) => { state = s; listeners.forEach((l) => l()); };
+const setState = (s: SyncViewState) => { state = s; listeners.forEach((l) => l()); };
 export const useSyncState = () => useSyncExternalStore((l) => (listeners.add(l), () => listeners.delete(l)), () => state);
-export const rejections: string[] = [];
+
+export function useRejections(): RejectionRecord[] {
+  return useLiveQuery(async () => {
+    const records = await db?.rejections.toArray();
+    return records?.sort((a, b) => b.createdAt - a.createdAt) ?? [];
+  }, [db?.name]) ?? [];
+}
 
 /** B3 · What the person reads when the server refused a change, by reason. */
 export function rejectionText(entity: string, reason: string) {
@@ -93,19 +121,31 @@ export function startEngine(session: Session) {
   stopEngine?.(); // a second sign-in in the same tab must not leave the first one's timers running
   db = new CrmDb(`simplecrm-${session.user.tenantId}-${session.user.id}`);
   adapter = new DexieAdapter(db);
+  rejectionInbox = new RejectionInbox(db, db.rejections, db.outbox);
   engine = new SyncEngine(adapter, new HttpTransport(API_BASE, getToken), session.deviceId, {
-    onStatus: (status, pending) => setState({ ...state, status, pending, progress: status === 'syncing' ? null : state.progress }),
+    onStatus: (status, pending) => setState({
+      ...state,
+      status,
+      pending,
+      ...(status === 'syncing' ? { progress: null } : {}),
+      ...(status === 'upgrade' ? {} : { upgradeMessage: null }),
+    }),
     onProgress: (progress) => setState({ ...state, progress }),
-    onRejected: (m, reason) => rejections.push(rejectionText(m.entity, reason)),
-    // A9: the engine clears the local rows (A20); this also signs out, or the UI would sit on an
-    // empty database. App.tsx does both.
+    onUpgradeRequired: (message) => setState({ ...state, upgradeMessage: message }),
+    onRejected: (mutation, reason) => rejectionInbox!.record(mutation, reason),
     onWipe: () => { window.dispatchEvent(new Event(WIPE_EVENT)); },
-    // B3: past the offline window nothing new is saved; OfflineBanner says why.
     canWrite: () => writeRefusal(),
+  });
+  recoveryReady = rejectionInbox.recoverPendingRetries().then(() => {
+    setState({ ...state, rejectionRecoveryError: null });
+  }).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : 'Unable to recover saved rejected changes';
+    setState({ ...state, status: 'error', rejectionRecoveryError: message });
+    throw error;
   });
   // ask the browser not to evict our data
   void navigator.storage?.persist?.();
-  const kick = () => void engine?.sync().catch(() => undefined);
+  const kick = () => void recoveryReady.then(() => engine?.sync()).catch(() => undefined);
   const onVisible = () => document.visibilityState === 'visible' && kick();
   window.addEventListener('online', kick);
   document.addEventListener('visibilitychange', onVisible);
@@ -118,7 +158,40 @@ export function startEngine(session: Session) {
   kick();
 }
 
-export async function wipeLocal() { stopEngine?.(); stopEngine = null; await db?.delete(); db = null; adapter = null; engine = null; }
+export async function syncNow(): Promise<void> {
+  await recoveryReady;
+  await engine?.sync();
+}
+
+export async function retryRejected(id: string): Promise<string> {
+  await recoveryReady;
+  if (!rejectionInbox || !engine) throw new Error('Sync engine is not ready');
+  return rejectionInbox.retry(id, (mutation, retryId) => engine!.retryRejected(mutation, retryId));
+}
+
+export async function dismissRejected(id: string): Promise<void> {
+  await recoveryReady;
+  if (!rejectionInbox) throw new Error('Rejection inbox is not ready');
+  await rejectionInbox.dismiss(id);
+}
+
+export async function wipeLocal() {
+  stopEngine?.();
+  stopEngine = null;
+  await db?.delete();
+  db = null;
+  adapter = null;
+  rejectionInbox = null;
+  engine = null;
+  state = {
+    status: 'idle',
+    pending: 0,
+    progress: null,
+    upgradeMessage: null,
+    rejectionRecoveryError: null,
+  };
+  listeners.forEach((listener) => listener());
+}
 
 /** B3 · The session ended but this person may sign back in: stop syncing, keep their data. */
 export function pauseEngine() { stopEngine?.(); stopEngine = null; engine = null; }
