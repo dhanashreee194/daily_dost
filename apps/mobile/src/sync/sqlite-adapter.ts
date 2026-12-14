@@ -91,4 +91,13 @@ export class SqliteAdapter implements StorageAdapter {
   }
   async metaGet(k: string) { return (await this.db.getFirstAsync<{ value: string }>('SELECT value FROM meta WHERE key=?', k))?.value; }
   async metaSet(k: string, v: string) { await this.db.runAsync('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)', k, v); }
+  async resetForResync(cursor: number, resyncId: string) {
+    await this.db.withExclusiveTransactionAsync(async (transaction) => {
+      await transaction.runAsync('DELETE FROM rows');
+      await transaction.runAsync('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)', 'cursor', String(cursor));
+      await transaction.runAsync('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)', 'initialSyncInProgress', 'true');
+      await transaction.runAsync('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)', 'initialSyncCompleted', 'false');
+      await transaction.runAsync('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)', 'resyncAck', resyncId);
+    });
+  }
 }

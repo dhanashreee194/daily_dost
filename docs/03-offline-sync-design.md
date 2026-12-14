@@ -22,7 +22,12 @@ Goal: the app is fully usable with no internet; when online, devices converge wi
 
 HLC string: `<13-digit wall ms>-<4-digit counter>-<nodeId>`; lexicographic comparison = causal-ish ordering; tolerant of clock skew (a device with a wrong clock cannot "win forever" because the HLC advances from the max seen).
 
-The pull cursor is `change_log.seq` (a monotonic bigserial per database); rows themselves carry no sequence column.
+The pull cursor is `change_log.seq` (a database-wide bigserial); rows themselves carry no sequence column.
+Writes for a tenant acquire a transaction-scoped advisory lock before changing sync rows, and the
+change-log trigger allocates the sequence only after acquiring that same lock. This prevents a
+transaction from committing a lower tenant cursor after a client has advanced past it.
+The lock is acquired before synced-row updates in the API to avoid a compaction/read deadlock;
+it serializes a tenant's sync writes, so transactions holding it should remain short.
 
 ## 3. Protocol
 
@@ -49,6 +54,42 @@ Returns changes with `seq > cursor` for rows **visible to this user**:
   "nextCursor": 1845, "hasMore": false }
 ```
 Visibility transitions: if a lead moves from user A to B, the server emits for A a `deleted:true, reason:"scope"` change (local removal, not a real delete) and for B the row. Implemented by writing a change_log entry that carries `visible_to_before/after` owner ids.
+
+The client also sends its stable `deviceId`. If its cursor is below the tenant's
+`compacted_through_seq`, the API responds with HTTP 410 and
+`{ "error":"resync_required", "baseCursor":<seq>, "resyncId":"<uuid>" }`.
+The client clears cached synced rows, keeps its HLC/device identity and unsent outbox, then
+rebuilds from `baseCursor` through the normal paged pull. Pending edits are overlaid on pulled rows.
+An operator-requested resync is scoped by tenant, user, and device and is acknowledged only when
+that device starts from the advertised baseline cursor.
+Legacy clients that do not send a device ID receive the existing HTTP 426 upgrade response
+instead of an unhandled 410; they must update before a compacted cursor can be recovered.
+
+### Change-log compaction and maintenance
+
+Migration `0010_change_log_compaction.sql` adds the RLS-protected tenant cursor floor and
+per-device resync requests. Compaction takes the tenant write barrier and allocates a sequence
+fence after all earlier tenant writes have committed. Every prior device cursor is below that
+fence; compaction removes that tenant's log rows through the fence and appends a current-state
+baseline above it. Baselines include tombstoned rows and use the current parent-lead owner for notes and
+messages, so a device rebuilding cannot regain stale ownership. `applied_mutations` is not touched.
+Partitioning is not enabled; it requires benchmark evidence.
+
+Manual commands (provisional operational interface; scheduling, retention interval, and
+operator authorization/UX still require product and operations decisions):
+
+```sh
+npm run db:compact-change-log -w @simplecrm/api -- <tenant-uuid> --confirm-tenant=<tenant-uuid>
+npm run db:resync-device -w @simplecrm/api -- <tenant-uuid> <user-uuid> <device-id>
+```
+
+They use `DATABASE_URL` with a non-superuser role subject to tenant RLS. Compaction is explicit;
+no retention period or automatic schedule is currently defined. To run the reproducible
+10-million-row benchmark, use a dedicated local database whose name contains `a22`, apply
+migrations through 0010, then set `A22_BENCH_DATABASE_URL` and run
+`npm run db:benchmark-change-log -w @simplecrm/api`. Benchmark work is rolled back; sequence
+gaps are expected. Database integration tests use `A22_TEST_DATABASE_URL` against a migrated,
+non-superuser test database.
 
 ### Client engine (`packages/sync`)
 ```

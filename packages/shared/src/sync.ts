@@ -85,6 +85,12 @@ export interface PullResponse {
   serverTime?: string;
 }
 
+export interface ResyncRequiredBody {
+  error: 'resync_required';
+  baseCursor: number;
+  resyncId: string;
+}
+
 /** A30 · Keyset page over the records REST API. */
 export interface Page<T> {
   items: T[];

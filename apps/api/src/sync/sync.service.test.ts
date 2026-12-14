@@ -1,16 +1,26 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, HttpException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import { SYNC_PROTOCOL, uuidv7, type Mutation } from '@simplecrm/shared';
-import { conflictsQuerySchema, pullQuerySchema } from './sync.controller';
-import { findLosingFields, SyncService } from './sync.service';
+import { conflictsQuerySchema, pullQuerySchema, SyncController } from './sync.controller';
+import { ResyncRequired, findLosingFields, SyncService, UpgradeRequired } from './sync.service';
 import { serverClock } from './row-store';
 
 const actor = { id: '11111111-1111-1111-1111-111111111111', role: 'owner' as const, teamIds: [] };
 
-function makeService(query: ReturnType<typeof vi.fn>) {
+function makeService(
+  query: ReturnType<typeof vi.fn>,
+  stateRows: { compacted_through_seq: number | string }[] = [],
+  requestRows: { request_id: string }[] = [],
+) {
   const db = {
     tx: vi.fn(async (_tenantId: string, fn: (c: { query: typeof query }) => Promise<unknown>) =>
-      fn({ query })),
+      fn({
+        query: (async (sql: string, params?: unknown[]) => {
+          if (sql.includes('from sync_tenant_state')) return { rows: stateRows };
+          if (sql.includes('select request_id from sync_resync_requests')) return { rows: requestRows };
+          return query(sql, params);
+        }) as typeof query,
+      })),
   };
   const devices = { forPush: vi.fn(async () => () => false) };
   return new SyncService(db as never, {} as never, {} as never, devices as never, { error: vi.fn() } as never);
@@ -227,6 +237,7 @@ describe('A20 · sync pull pagination', () => {
   it('returns an empty pull result without advancing the cursor', async () => {
     const query = vi.fn()
       .mockResolvedValueOnce({ rows: [{ wipe_requested_at: null }] })
+      .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] });
     const service = makeService(query);
 
@@ -271,7 +282,7 @@ describe('A20 · sync pull pagination', () => {
     const page = await service.pull('tenant', actor, 10, 2);
     expect(page.nextCursor).toBe(12);
     expect(page.hasMore).toBe(true);
-    expect(query.mock.calls[1][1]).toEqual([10, 3]);
+    expect(query.mock.calls[1][1]).toEqual(['tenant', 10, 3]);
   });
 
   it('returns hasMore=false for a partial final page', async () => {
@@ -305,9 +316,92 @@ describe('A20 · sync pull pagination', () => {
     const service = makeService(query);
 
     const page = await service.pull('tenant', actor, 30, 2);
-    expect(query.mock.calls[1][1]).toEqual([30, 3]);
+    expect(query.mock.calls[1][1]).toEqual(['tenant', 30, 3]);
     expect(page.nextCursor).toBe(32);
     expect(page.nextCursor).not.toBe(33);
     expect(page.hasMore).toBe(true);
+  });
+
+  it('requires a rebuild when the stored cursor precedes the compacted floor', async () => {
+    const query = vi.fn().mockResolvedValueOnce({ rows: [{ wipe_requested_at: null }] });
+    const service = makeService(query, [{ compacted_through_seq: '51' }]);
+
+    const error = await service.pull('tenant', actor, 50, 500, undefined, 'device-1').catch((caught) => caught);
+    expect(error).toBeInstanceOf(ResyncRequired);
+    expect(error).toMatchObject({ baseCursor: 51, resyncId: expect.any(String) });
+  });
+
+  it('requires an app update rather than sending an unsupported 410 to legacy clients', async () => {
+    const query = vi.fn().mockResolvedValueOnce({ rows: [{ wipe_requested_at: null }] });
+    const service = makeService(query, [{ compacted_through_seq: 51 }]);
+
+    const error = await service.pull('tenant', actor, 50, 500).catch((caught) => caught);
+    expect(error).toBeInstanceOf(UpgradeRequired);
+    expect(error.body.message).toBe('Update the app to safely rebuild its local sync cache.');
+  });
+
+  it('maps stale cursor responses to HTTP 410', async () => {
+    const requestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const controller = new SyncController({
+      pull: vi.fn().mockRejectedValue(new ResyncRequired(51, requestId)),
+    } as never);
+
+    const error = await controller.pull(
+      { tenantId: 'tenant', actor } as never,
+      '50',
+      '500',
+      undefined,
+      'device-1',
+    ).catch((caught) => caught);
+
+    expect(error).toBeInstanceOf(HttpException);
+    expect(error.getStatus()).toBe(410);
+    expect(error.getResponse()).toMatchObject({ error: 'resync_required', baseCursor: 51, resyncId: requestId });
+  });
+
+  it('acknowledges a requested device resync only at the advertised baseline cursor', async () => {
+    const requestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [{ wipe_requested_at: null }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] });
+    const service = makeService(query, [{ compacted_through_seq: 51 }], [{ request_id: requestId }]);
+
+    const page = await service.pull('tenant', actor, 51, 500, undefined, 'device-1', requestId);
+    expect(page.nextCursor).toBe(51);
+    expect(query.mock.calls[1][0]).toContain('delete from sync_resync_requests');
+  });
+
+  it('preserves ownership-loss deletes and tombstones in the pulled baseline', async () => {
+    const newOwner = '22222222-2222-2222-2222-222222222222';
+    const transferredId = '33333333-3333-3333-3333-333333333333';
+    const tombstoneId = '44444444-4444-4444-4444-444444444444';
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [{ wipe_requested_at: null }] })
+      .mockResolvedValueOnce({
+        rows: [
+          { seq: 1, entity: 'leads', row_id: transferredId, owner_before: actor.id, owner_after: newOwner },
+          { seq: 2, entity: 'leads', row_id: tombstoneId, owner_before: actor.id, owner_after: actor.id },
+        ],
+      })
+      .mockResolvedValueOnce({
+        rows: [
+          { id: transferredId, owner_id: newOwner, field_clocks: {}, deleted_at: null },
+          { id: tombstoneId, owner_id: actor.id, field_clocks: {}, deleted_at: new Date() },
+        ],
+      });
+    const service = makeService(query);
+    const rep = { ...actor, role: 'sales_exec' as const };
+
+    const page = await service.pull('tenant', rep, 0, 10);
+
+    expect(page.changes).toContainEqual({
+      entity: 'leads',
+      row: { id: transferredId, _clocks: {} },
+      deleted: true,
+      reason: 'scope',
+    });
+    expect(page.changes.find(({ row }) => row.id === tombstoneId))
+      .toMatchObject({ deleted: true, reason: 'tombstone' });
   });
 });

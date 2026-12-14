@@ -70,6 +70,17 @@ export class DexieAdapter implements StorageAdapter {
   async outboxRemove(ids: string[]) { await this.db.outbox.bulkDelete(ids); }
   async metaGet(key: string) { return (await this.db.meta.get(key))?.value; }
   async metaSet(key: string, value: string) { await this.db.meta.put({ key, value }); }
+  async resetForResync(cursor: number, resyncId: string): Promise<void> {
+    await this.db.transaction('rw', this.db.rows, this.db.meta, async () => {
+      await this.db.rows.clear();
+      await this.db.meta.bulkPut([
+        { key: 'cursor', value: String(cursor) },
+        { key: 'initialSyncInProgress', value: 'true' },
+        { key: 'initialSyncCompleted', value: 'false' },
+        { key: 'resyncAck', value: resyncId },
+      ]);
+    });
+  }
 }
 
 let db: CrmDb | null = null;
