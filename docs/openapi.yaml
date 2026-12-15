@@ -1021,6 +1021,45 @@ paths:
                         tokensOut: { type: integer }
                         costMicro: { type: integer }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/leads/{id}/score:
+    get:
+      tags: [leads]
+      summary: Server-enhanced lead score with reasons. Requires `lead:read` on the lead.
+      description: |
+        C22. `baseline` is the score the device works out offline; `score` adds a server adjustment
+        (stage moves, replies, team activity over 30 days) that never exceeds `margin` either way.
+        Served from the nightly batch (`source: nightly`), or worked out now if missing or over 36 h old (`source: live`).
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The score.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  leadId: { type: string, format: uuid }
+                  score: { type: integer, minimum: 0, maximum: 100 }
+                  baseline: { type: integer, minimum: 0, maximum: 100 }
+                  adjustment: { type: integer }
+                  margin: { type: integer }
+                  reasons: { type: array, items: { type: string } }
+                  computedAt: { type: string, format: date-time }
+                  source: { type: string, enum: [nightly, live] }
+        '403': { description: Not your lead. }
+        '404': { description: No such lead. }
+  /v1/leads/scores/recompute:
+    post:
+      tags: [leads]
+      summary: Rescore every lead in the workspace now. Requires `settings:manage`.
+      responses:
+        '201':
+          description: How many leads were scored.
+          content:
+            application/json:
+              schema: { type: object, properties: { scored: { type: integer } } }
+        '403': { description: Missing `settings:manage`. }
   /v1/marketing/ai/next-action:
     post:
       tags: [marketing]
