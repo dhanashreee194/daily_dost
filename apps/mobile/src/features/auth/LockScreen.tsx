@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Button, Pressable, Text, TextInput, View } from 'react-native';
+import { Button, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { checkPin, deviceCanAuthenticate, hasPin, MAX_PIN_FAILURES, setPin, unlockWithDevice } from '../../app/lock';
 import { t } from '../../ui/theme';
 
-const input = { borderWidth: 1, borderColor: t.line, borderRadius: t.r.md, padding: t.s[3], backgroundColor: t.surface, fontSize: t.text.lg, letterSpacing: 6 } as const;
+const input = () => ({ borderWidth: 1, borderColor: t.line, borderRadius: t.r.md, padding: t.s[3], backgroundColor: t.surface, color: t.ink, minHeight: 48, fontSize: t.text.lg, letterSpacing: 6 });
 const PIN_OK = /^\d{4,8}$/;
 
 /** C2 · Shown whenever the app is locked. Asks the phone first, then the app PIN if there is one. */
@@ -23,13 +23,13 @@ export function LockScreen({ onUnlocked, onLockedOut, onSignOut }: { onUnlocked:
   }, []);
 
   return (
-    <View style={{ padding: t.s[5], gap: t.s[3], marginTop: 60 }}>
+    <View style={{ padding: t.s[5], gap: t.s[3] }}>
       <Text style={{ fontSize: t.text.xxl, fontWeight: '800', color: t.ink }}>SimpleCRM is locked</Text>
       {device && <Button title="Unlock" color={t.brand} onPress={() => void tryDevice()} />}
       {pinSet && (
         <>
           <TextInput accessibilityLabel="App PIN" placeholder="App PIN" keyboardType="number-pad" secureTextEntry maxLength={8}
-            value={pin} onChangeText={setPinText} style={input} />
+            value={pin} onChangeText={setPinText} style={input()} />
           <Button title="Unlock with PIN" color={t.brand} disabled={!PIN_OK.test(pin)} onPress={async () => {
             const r = await checkPin(pin);
             setPinText('');
@@ -53,17 +53,19 @@ export function PinSetupScreen({ onDone }: { onDone: () => void }) {
   const [b, setB] = useState('');
   const [err, setErr] = useState('');
   return (
-    <View style={{ padding: t.s[5], gap: t.s[3], marginTop: 60 }}>
-      <Text style={{ fontSize: t.text.xl, fontWeight: '800', color: t.ink }}>Choose an app PIN</Text>
-      <Text style={{ color: t.muted }}>This phone has no screen lock, so SimpleCRM needs its own. 4 to 8 digits.</Text>
-      <TextInput accessibilityLabel="New PIN" placeholder="New PIN" keyboardType="number-pad" secureTextEntry maxLength={8} value={a} onChangeText={setA} style={input} />
-      <TextInput accessibilityLabel="Repeat PIN" placeholder="Repeat PIN" keyboardType="number-pad" secureTextEntry maxLength={8} value={b} onChangeText={setB} style={input} />
-      {!!err && <Text style={{ color: t.danger }}>{err}</Text>}
-      <Button title="Save PIN" color={t.brand} disabled={!PIN_OK.test(a)} onPress={async () => {
-        if (a !== b) { setErr('The two PINs do not match.'); return; }
-        await setPin(a);
-        onDone();
-      }} />
-    </View>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={8}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: t.s[5], gap: t.s[3] }}>
+        <Text style={{ fontSize: t.text.xl, fontWeight: '700', fontFamily: 'Georgia', color: t.ink }}>Choose an app PIN</Text>
+        <Text style={{ color: t.muted }}>This phone has no screen lock, so SimpleCRM needs its own. 4 to 8 digits.</Text>
+        <TextInput accessibilityLabel="New PIN" placeholder="New PIN" placeholderTextColor={t.muted} keyboardType="number-pad" secureTextEntry maxLength={8} value={a} onChangeText={setA} style={input()} />
+        <TextInput accessibilityLabel="Repeat PIN" placeholder="Repeat PIN" placeholderTextColor={t.muted} keyboardType="number-pad" secureTextEntry maxLength={8} value={b} onChangeText={setB} style={input()} />
+        {!!err && <Text accessibilityRole="alert" style={{ color: t.danger }}>{err}</Text>}
+        <Button title="Save PIN" color={t.brand} disabled={!PIN_OK.test(a)} onPress={async () => {
+          if (a !== b) { setErr('The two PINs do not match.'); return; }
+          await setPin(a);
+          onDone();
+        }} />
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }

@@ -1,6 +1,6 @@
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Button, SafeAreaView, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Appearance, Button, Platform, SafeAreaView, StatusBar as NativeStatusBar, Text, View } from 'react-native';
 import { LockScreen, PinSetupScreen } from '../features/auth/LockScreen';
 import { LoginScreen } from '../features/auth/LoginScreen';
 import { destroyLocalData } from '../sync/engine';
@@ -8,7 +8,7 @@ import { clearLock, evaluateLock, markBackground, markUnlocked, needsPinSetup } 
 import { clearSession, offlineExpired, OfflineError, onSessionEnded, readSession, refreshNow, type Sess } from './session';
 import { SessionProvider } from './session-context';
 import { AuthedApp } from './Shell';
-import { t } from '../ui/theme';
+import { loadThemePreference, t, type ThemePreference } from '../ui/theme';
 
 /**
  * Session gate. Below it, C1's shell owns the tabs and every screen can assume a session.
@@ -24,6 +24,7 @@ type Gate = 'loading' | 'login' | 'offline_expired' | 'pin_setup' | 'locked' | '
 export default function App() {
   const [sess, setSess] = useState<Sess | null>(null);
   const [gate, setGate] = useState<Gate>('loading');
+  const [, setThemePreference] = useState<ThemePreference>('light');
   const sessRef = useRef<Sess | null>(null); sessRef.current = sess;
   const gateRef = useRef<Gate>('loading'); gateRef.current = gate;
 
@@ -54,14 +55,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void readSession().then((s) => (s ? admit(s, true) : setGate('login')));
+    void loadThemePreference().then(setThemePreference).then(() => readSession()).then((s) => (s ? admit(s, true) : setGate('login')));
+    const appearance = Appearance.addChangeListener(() => { void loadThemePreference().then(setThemePreference); });
     const off = onSessionEnded((r) => void signOut(r.wipe));
     const sub = AppState.addEventListener('change', (st) => {
       if (st === 'background') void markBackground();
       // Only re-check a session that is in use: not mid-login and not mid-PIN-setup.
       else if (st === 'active' && sessRef.current && (gateRef.current === 'open' || gateRef.current === 'locked')) void admit(sessRef.current, false);
     });
-    return () => { off(); sub.remove(); };
+    return () => { off(); sub.remove(); appearance.remove(); };
   }, [admit, signOut]);
 
   const body = (() => {
@@ -95,8 +97,8 @@ export default function App() {
   })();
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
-      <StatusBar style="dark" />
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.bg, paddingTop: Platform.OS === 'android' ? NativeStatusBar.currentHeight ?? 0 : 0 }}>
+      <StatusBar style={t.bg === '#1C151B' ? 'light' : 'dark'} />
       {body}
     </SafeAreaView>
   );

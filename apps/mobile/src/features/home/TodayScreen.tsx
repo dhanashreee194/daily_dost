@@ -27,23 +27,23 @@ export function TodayScreen({ sync, openLead }: ScreenProps) {
 
   return (
     <View style={{ flex: 1, padding: t.s[4] }}>
-      <Text style={h1}>{greeting()}, {name.split(' ')[0]}</Text>
-      <Text style={sub}>The few things worth doing today.</Text>
+      <Text style={h1()}>{greeting()}, {name.split(' ')[0]}</Text>
+      <Text style={sub()}>The few things worth doing today.</Text>
 
-      <View style={{ flexDirection: 'row', gap: t.s[2], marginBottom: t.s[3] }}>
-        {[[due.length, 'To do today'], [open.length, 'Active leads'], [money(potential, 'INR'), 'Potential']].map(([v, k]) => (
-          <View key={String(k)} style={{ ...card, flex: 1, marginBottom: 0, alignItems: 'center' }}>
-            <Text style={{ fontSize: t.text.lg, fontWeight: '800', color: t.ink }}>{v}</Text>
-            <Text style={{ fontSize: t.text.xs, color: t.muted, textAlign: 'center' }}>{k}</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: t.s[2], marginBottom: t.s[3] }}>
+        {[[due.length, 'To do today'], [open.length, 'Active leads'], [money(potential, 'INR'), 'Potential sales']].map(([v, k], index) => (
+          <View key={String(k)} style={{ ...card(), width: index === 2 ? '100%' : '48%', marginBottom: 0, alignItems: 'flex-start', borderTopWidth: 3, borderTopColor: index === 2 ? t.peach : t.brandSoft }}>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.68} style={{ width: '100%', fontSize: index === 2 ? t.text.xl : t.text.lg, fontWeight: '700', color: t.brandInk, fontVariant: ['tabular-nums'] }}>{v}</Text>
+            <Text style={{ fontSize: t.text.xs, color: t.muted, marginTop: t.s[1] }}>{k}</Text>
           </View>))}
       </View>
 
-      <Text style={{ ...h1, fontSize: t.text.lg }}>Worth a call</Text>
+      <Text style={{ ...h1(), fontSize: t.text.lg }}>Worth a call</Text>
       <FlatList
         data={hot}
         keyExtractor={({ l }) => l.id}
         renderItem={({ item: { l, s } }) => (
-          <Pressable style={card} accessibilityRole="button" accessibilityLabel={`Open ${l.name}`} onPress={() => openLead(l.id)}>
+          <Pressable style={card()} accessibilityRole="button" accessibilityLabel={`Open ${l.name}`} onPress={() => openLead(l.id)}>
             <Text style={{ fontWeight: '700', color: t.ink }}>{l.name}</Text>
             <Text style={{ color: t.muted, fontSize: t.text.sm }}>{l.stage} · score {s.score} · {s.reasons[0] ?? ''}</Text>
           </Pressable>)}

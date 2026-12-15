@@ -1,15 +1,15 @@
 import { useState, type ComponentProps } from 'react';
-import { Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import {
   changedLeadFields, draftToLeadPatch, emptyLeadDraft, leadToDraft, normaliseTag, TEMPERATURES, type LeadDraft, type LeadFormErrors,
 } from '@simplecrm/shared';
 import { useSettings } from '../../app/settings-context';
 import { h1, sub, t } from '../../ui/theme';
 
-const input = {
+const input = () => ({
   borderWidth: 1, borderColor: t.line, borderRadius: t.r.md, padding: t.s[3],
-  backgroundColor: t.surface, color: t.ink, minHeight: 44,
-} as const;
+  backgroundColor: t.surface, color: t.ink, minHeight: 48, fontSize: 16,
+});
 
 function Chips({ label, options, value, onChange, error, allowNone }: {
   label: string; options: readonly string[]; value: string; onChange: (v: string) => void; error?: string; allowNone?: string;
@@ -23,7 +23,7 @@ function Chips({ label, options, value, onChange, error, allowNone }: {
           const on = o === value;
           return (
             <Pressable key={o || 'none'} accessibilityRole="radio" accessibilityState={{ checked: on }} onPress={() => onChange(o)}
-              style={{ paddingVertical: t.s[2], paddingHorizontal: t.s[3], borderRadius: t.r.pill, minHeight: 40, justifyContent: 'center',
+              style={{ paddingVertical: t.s[2], paddingHorizontal: t.s[3], borderRadius: t.r.pill, minHeight: 44, justifyContent: 'center',
                 backgroundColor: on ? t.brand : t.surface, borderWidth: 1, borderColor: on ? t.brand : t.line }}>
               <Text style={{ color: on ? t.onBrand : t.ink }}>{o || allowNone}</Text>
             </Pressable>);
@@ -64,7 +64,7 @@ export function LeadForm({ lead, ownerId, onSave, onCancel }: {
     <View style={{ marginBottom: t.s[3] }}>
       <Text style={{ fontWeight: '700', color: t.ink, marginBottom: t.s[1] }}>{label}</Text>
       <TextInput value={d[k]} onChangeText={(v) => set({ [k]: v } as Partial<LeadDraft>)} accessibilityLabel={label}
-        style={{ ...input, borderColor: errors[k] ? t.danger : t.line }} {...extra} />
+        style={{ ...input(), borderColor: errors[k] ? t.danger : t.line }} {...extra} />
       {errors[k] ? <Text style={{ color: t.danger, marginTop: t.s[1] }} accessibilityLiveRegion="polite">{errors[k]}</Text> : null}
     </View>
   );
@@ -84,9 +84,10 @@ export function LeadForm({ lead, ownerId, onSave, onCancel }: {
   const nErr = Object.keys(errors).length;
 
   return (
-    <ScrollView contentContainerStyle={{ padding: t.s[4], backgroundColor: t.bg, flexGrow: 1 }} keyboardShouldPersistTaps="handled">
-      <Text style={h1}>{lead ? `Edit ${String(lead.name ?? 'lead')}` : 'Add a lead'}</Text>
-      <Text style={sub}>Saved on this phone straight away, synced or not.</Text>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.bg }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={8}>
+    <ScrollView contentContainerStyle={{ padding: t.s[4], backgroundColor: t.bg, flexGrow: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+      <Text style={h1()}>{lead ? `Edit ${String(lead.name ?? 'lead')}` : 'Add a lead'}</Text>
+      <Text style={sub()}>Saved on this phone straight away, synced or not.</Text>
       {text('name', 'Name *', { autoFocus: !lead, autoCapitalize: 'words' })}
       {text('company', 'Company')}
       {text('phone', 'Phone', { keyboardType: 'phone-pad', placeholder: '+91 98765 43210' })}
@@ -121,5 +122,6 @@ export function LeadForm({ lead, ownerId, onSave, onCancel }: {
         </Pressable>
       </View>
     </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
