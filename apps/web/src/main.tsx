@@ -1,6 +1,14 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
+import { initializeDeepLinkHandling } from './app/deep-links';
+import { isTauriRuntime } from './app/tauri-runtime';
 import './ui/styles.css';
 
-createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);
+const root = createRoot(document.getElementById('root')!);
+if (isTauriRuntime()) {
+  void initializeDeepLinkHandling().catch((error: unknown) => {
+    console.error('Could not initialize desktop deep-link handling', error);
+  });
+}
+root.render(<React.StrictMode><App /></React.StrictMode>);

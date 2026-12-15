@@ -10,8 +10,15 @@
     "frontendDist": "../../web/dist"
   },
   "app": {
-    "windows": [{ "title": "SimpleCRM", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 600 }],
+    "windows": [{ "label": "main", "title": "SimpleCRM", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 600 }],
     "security": { "csp": null }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["simplecrm"]
+      }
+    }
   },
   "bundle": {
     "active": true,
