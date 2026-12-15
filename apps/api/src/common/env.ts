@@ -23,6 +23,8 @@ export const envSchema = z.object({
   DATABASE_URL: z.string().url(),
   DATABASE_ADMIN_URL: z.string().url().optional(),
   REDIS_URL: redisUrl,
+  // A28's one-off migration job uses this to rotate the legacy crm_app password.
+  CRM_APP_PASSWORD: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
 
   // auth
   JWT_ACCESS_SECRET: secret,

@@ -1,0 +1,108 @@
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - data
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - data
+
+  api:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX in .env}-api:${RELEASE_VERSION:?Set RELEASE_VERSION}
+    restart: unless-stopped
+    env_file:
+      - .env.api
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://crm_app:${CRM_APP_PASSWORD:?Set CRM_APP_PASSWORD in .env}@db:5432/${POSTGRES_DB:?}
+      REDIS_URL: redis://redis:6379
+      SENTRY_RELEASE: simplecrm-api@${RELEASE_VERSION}
+    expose:
+      - "3000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    networks:
+      - app
+      - data
+
+  web:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX in .env}-web:${RELEASE_VERSION:?Set RELEASE_VERSION}
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - app
+
+  migrate:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX in .env}-api:${RELEASE_VERSION:?Set RELEASE_VERSION}
+    profiles: ["release"]
+    command:
+      - sh
+      - -c
+      - node apps/api/dist/db/migrate.js && node apps/api/dist/db/provision-app-role.js
+    environment:
+      DATABASE_ADMIN_URL: postgres://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@db:5432/${POSTGRES_DB:?}
+      CRM_APP_PASSWORD: ${CRM_APP_PASSWORD:?Set CRM_APP_PASSWORD in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - data
+
+volumes:
+  postgres_data:
+  redis_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  app:
+  data:
+    internal: true

@@ -1,0 +1,176 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-vps-release
+  cancel-in-progress: false
+
+jobs:
+  validate-tag:
+    name: validate release tag
+    runs-on: ubuntu-latest
+    outputs:
+      valid: ${{ steps.tag.outputs.valid }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: tag
+        name: Require a semantic version tag on main
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Release tags must look like v1.2.3."
+            exit 1
+          fi
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Release tag must point to a commit reachable from main."
+            exit 1
+          fi
+          echo "valid=true" >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: publish and deploy
+    needs: [validate-tag, checks]
+    if: needs.validate-tag.outputs.valid == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Require production deployment configuration
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -n "$VPS_HOST" ]] || missing+=("VPS_HOST")
+          [[ -n "$VPS_USER" ]] || missing+=("VPS_USER")
+          [[ -n "$VPS_SSH_PRIVATE_KEY" ]] || missing+=("VPS_SSH_PRIVATE_KEY")
+          [[ -n "$VPS_KNOWN_HOSTS" ]] || missing+=("VPS_KNOWN_HOSTS")
+          [[ -n "$GHCR_USERNAME" ]] || missing+=("GHCR_USERNAME")
+          [[ -n "$GHCR_READ_TOKEN" ]] || missing+=("GHCR_READ_TOKEN")
+          if ((${#missing[@]})); then
+            printf '::error::Configure production environment secrets: %s\n' "${missing[*]}"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and publish API image
+        env:
+          APP_VERSION: ${{ github.ref_name }}
+          VCS_REF: ${{ github.sha }}
+          IMAGE: ghcr.io/${{ github.repository }}-api
+        shell: bash
+        run: |
+          set -euo pipefail
+          short_sha="${GITHUB_SHA:0:12}"
+          docker buildx build \
+            --platform linux/amd64 \
+            --file apps/api/Dockerfile \
+            --build-arg "APP_VERSION=$APP_VERSION" \
+            --build-arg "VCS_REF=$VCS_REF" \
+            --tag "$IMAGE:$APP_VERSION" \
+            --tag "$IMAGE:sha-$short_sha" \
+            --push .
+
+      - name: Build and publish web image
+        env:
+          APP_VERSION: ${{ github.ref_name }}
+          VCS_REF: ${{ github.sha }}
+          IMAGE: ghcr.io/${{ github.repository }}-web
+        shell: bash
+        run: |
+          set -euo pipefail
+          short_sha="${GITHUB_SHA:0:12}"
+          docker buildx build \
+            --platform linux/amd64 \
+            --file apps/web/Dockerfile \
+            --build-arg "APP_VERSION=$APP_VERSION" \
+            --build-arg "VCS_REF=$VCS_REF" \
+            --build-arg "VITE_API_URL=" \
+            --tag "$IMAGE:$APP_VERSION" \
+            --tag "$IMAGE:sha-$short_sha" \
+            --push .
+
+      - name: Deploy to VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_DEPLOY_PATH: ${{ vars.VPS_DEPLOY_PATH || '/opt/simplecrm' }}
+          VPS_SSH_PORT: ${{ vars.VPS_SSH_PORT || '22' }}
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$VPS_DEPLOY_PATH" =~ ^/[A-Za-z0-9._/-]+$ || "$VPS_DEPLOY_PATH" == *".."* ]]; then
+            echo "::error::VPS_DEPLOY_PATH must be a simple absolute path without '..'."
+            exit 1
+          fi
+          if [[ ! "$VPS_SSH_PORT" =~ ^[0-9]+$ || "$VPS_SSH_PORT" -lt 1 || "$VPS_SSH_PORT" -gt 65535 ]]; then
+            echo "::error::VPS_SSH_PORT must be a valid TCP port."
+            exit 1
+          fi
+          if [[ ! "$GHCR_USERNAME" =~ ^[A-Za-z0-9-]+$ ]]; then
+            echo "::error::GHCR_USERNAME contains unsupported characters."
+            exit 1
+          fi
+
+          install -d -m 700 "$HOME/.ssh"
+          key_file="$HOME/.ssh/simplecrm-deploy"
+          known_hosts_file="$HOME/.ssh/known_hosts"
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > "$key_file"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$known_hosts_file"
+          chmod 600 "$key_file" "$known_hosts_file"
+          trap 'rm -f "$key_file" "$known_hosts_file"' EXIT
+
+          ssh_options=(-p "$VPS_SSH_PORT" -i "$key_file" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts_file")
+          scp_options=(-P "$VPS_SSH_PORT" -i "$key_file" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts_file")
+          target="$VPS_USER@$VPS_HOST"
+
+          ssh "${ssh_options[@]}" "$target" "mkdir -p '$VPS_DEPLOY_PATH'"
+          scp "${scp_options[@]}" deploy/vps/compose.yml "$target:$VPS_DEPLOY_PATH/compose.yml"
+          ssh "${ssh_options[@]}" "$target" "test -f '$VPS_DEPLOY_PATH/.env' && test -f '$VPS_DEPLOY_PATH/.env.api'"
+
+          printf '%s' "$GHCR_READ_TOKEN" | ssh "${ssh_options[@]}" "$target" \
+            "docker login ghcr.io --username '$GHCR_USERNAME' --password-stdin"
+          ssh "${ssh_options[@]}" "$target" \
+            "cd '$VPS_DEPLOY_PATH' && trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT && export RELEASE_VERSION='$GITHUB_REF_NAME' && docker compose --env-file .env -f compose.yml pull api web && docker compose --env-file .env -f compose.yml up -d db redis && docker compose --env-file .env -f compose.yml run --rm migrate && docker compose --env-file .env -f compose.yml up -d --wait --wait-timeout 120 api web"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "GitHub Release $GITHUB_REF_NAME already exists."
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          fi

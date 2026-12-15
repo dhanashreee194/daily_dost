@@ -10,6 +10,7 @@
     "test": "vitest run",
     "eval:ai": "tsx src/marketing/eval/run-eval.ts",
     "migrate": "tsx src/db/migrate.ts",
+    "db:provision-app-role": "tsx src/db/provision-app-role.ts",
     "db:compact-change-log": "tsx src/db/change-log-cli.ts compact",
     "db:resync-device": "tsx src/db/change-log-cli.ts resync-device",
     "db:benchmark-change-log": "tsx src/db/change-log-benchmark.ts",

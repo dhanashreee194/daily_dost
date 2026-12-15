@@ -69,6 +69,8 @@ Module boundaries (who may import what, see `docs/06-task-split-3-devs.md` §10.
 
 Handover — branch state, per-developer assignments and full run instructions: [docs/07-handover.md](docs/07-handover.md).
 
+VPS release deployment (Docker Compose, GHCR, migration gate): [deploy/vps/README.md](deploy/vps/README.md).
+
 ## What is verified vs. not
 **CI runs all of this on every push and pull request** (`.github/workflows/ci.yml`): module-boundary check,
 typecheck, unit tests, builds, then migrate + seed + the black-box and RLS suites (`npm run test:e2e`, 110 + 18
