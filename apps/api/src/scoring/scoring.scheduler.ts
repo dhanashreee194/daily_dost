@@ -1,6 +1,7 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Queue, Worker } from 'bullmq';
 import { PinoLogger } from 'nestjs-pino';
+import { loadEnv } from '../common/env';
 import { errorType, sanitizeLogFields } from '../common/log-sanitizer';
 import { RedisConnectionProvider } from '../whatsapp/redis-connection';
 import { ScoringService } from './scoring.service';
@@ -25,7 +26,7 @@ export class ScoringScheduler implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   async onModuleInit() {
-    if (process.env.SCORING_NIGHTLY === 'off') return;
+    if (loadEnv().SCORING_NIGHTLY === 'off') return;
     this.queue = new Queue(SCORING_QUEUE_NAME, { connection: this.redis.createConnection() });
     await this.queue.upsertJobScheduler(NIGHTLY.id, { pattern: NIGHTLY.pattern, tz: NIGHTLY.tz }, {
       name: 'rescore-all', opts: { removeOnComplete: 30, removeOnFail: 30 },

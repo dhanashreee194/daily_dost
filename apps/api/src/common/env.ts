@@ -45,6 +45,8 @@ export const envSchema = z.object({
 
   // AI
   AI_PROVIDER: z.enum(['anthropic', 'none']).default('anthropic'),
+  /** C22 · `off` skips the nightly lead rescoring job (the on-demand score still works). */
+  SCORING_NIGHTLY: z.enum(['on', 'off']).default('on'),
   AI_MODEL: z.string().default('claude-sonnet-5-5'),
   // C23 · the model for classification-style work (segments, next best action); falls back to AI_MODEL.
   AI_MODEL_SMALL: z.string().optional(),
