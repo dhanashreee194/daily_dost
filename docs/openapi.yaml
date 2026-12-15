@@ -1059,6 +1059,7 @@ paths:
           content:
             application/json:
               schema: { type: object, properties: { scored: { type: integer } } }
+        '403': { description: Missing `settings:manage`. }
   /v1/marketing/ai/next-action:
     post:
       tags: [marketing]
