@@ -506,6 +506,8 @@ console.log('# role x endpoint matrix (A29)');
     ['POST   /v1/marketing/ai/segment', 'y y y y -', { m: 'POST',  p: '/v1/marketing/ai/segment', b: {} }],
     ['GET    /v1/marketing/ai/usage',   'y y y y -', { m: 'GET',   p: '/v1/marketing/ai/usage' }],
     ['POST   /v1/marketing/ai/next-action', 'y y y y y', { m: 'POST', p: '/v1/marketing/ai/next-action', b: { leadId: nowhere } }],
+    ['GET    /v1/leads/:id/score',      'y y y y y', { m: 'GET',   p: `/v1/leads/${nowhere}/score` }],
+    ['POST   /v1/leads/scores/recompute', 'y - - - -', { m: 'POST', p: '/v1/leads/scores/recompute' }],
     ['POST   /v1/whatsapp/connect',     'y - - - -', { m: 'POST',  p: '/v1/whatsapp/connect', b: {} }],
     ['POST   /v1/sync/push',            'y y y y y', { m: 'POST',  p: '/v1/sync/push', b: { protocol: 1, deviceId: 'matrix', mutations: [] } }],
   ];
@@ -578,6 +580,22 @@ console.log('# next best action and AI metering (C21, C23)');
   const nba = after.byFeature?.find((f) => f.feature === 'next_action');
   ok(nba && nba.failures >= 1 && nba.runs === 0, 'usage shows it per feature, as a failure');
   ok(after.remaining === Math.max(0, after.quota - after.used) && after.resetsAt && after.models?.small, 'with what is left, when it resets and which models run');
+}
+
+console.log('# server-enhanced lead score (C22)');
+{
+  const id = randomUUID();
+  await push(users.exec1.accessToken, [mut('leads', id, { name: 'Score Probe', stage: 'Interested', temp: 'Hot', valueMinor: 0, currency: 'INR', tags: [], waOptIn: false, ownerId: users.exec1.user.id })]);
+  const live = await j(`/v1/leads/${id}/score`, { token: users.exec1.accessToken });
+  ok(live.status === 200 && live.body.source === 'live', 'a lead with no stored score is scored on the spot');
+  ok(live.body.baseline === 48 && Math.abs(live.body.score - live.body.baseline) <= live.body.margin && live.body.margin === 12,
+    'on the same baseline the device works out offline (Interested + Hot = 48), within the stated margin');
+  ok(live.body.reasons?.includes('Stage Interested (+28)') && live.body.reasons.includes('Hot lead (+20)'), 'with the reasons behind it');
+  const re = await j('/v1/leads/scores/recompute', { token: users.owner.accessToken, method: 'POST' });
+  ok(re.status === 201 && re.body.scored >= 1, `an owner can rescore the workspace now (${re.body.scored} leads)`);
+  const stored = await j(`/v1/leads/${id}/score`, { token: users.manager.accessToken });
+  ok(stored.status === 200 && stored.body.source === 'nightly' && stored.body.score === live.body.score, 'after that the stored score is served, unchanged');
+  ok((await j(`/v1/leads/${id}/score`, { token: users.exec2.accessToken })).status === 403, "a rep cannot read a teammate's lead score");
 }
 
 console.log('# protocol negotiation (A19)');
