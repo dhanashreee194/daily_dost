@@ -7,7 +7,9 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "audit:i18n": "node scripts/audit-i18n.mjs",
+    "test:i18n": "vitest run src/app/locale-preference.test.ts test/locale-render.test.mjs"
   },
   "dependencies": {
     "expo": "~52.0.0",

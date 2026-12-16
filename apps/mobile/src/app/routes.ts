@@ -12,7 +12,7 @@ export interface ScreenProps { sync: Sync; onSignOut: () => void; openLead: (id:
 
 export interface TabDef {
   key: string;
-  label: string;
+  labelKey: 'mobile.tabs.today' | 'mobile.tabs.leads' | 'mobile.tabs.pipeline' | 'mobile.tabs.tasks' | 'mobile.tabs.marketing' | 'mobile.tabs.you';
   /** Hidden from the bar when the role lacks this. */
   perm: Permission;
   /** The module that owns the screen — the same split as the web app's routes.tsx. */
@@ -25,10 +25,10 @@ export interface TabDef {
  * about more than one feature. A feature folder is reachable from here and from nowhere else.
  */
 export const TABS: TabDef[] = [
-  { key: 'today', label: 'Today', perm: 'lead:read', module: 'home', Screen: TodayScreen },
-  { key: 'leads', label: 'Leads', perm: 'lead:read', module: 'leads', Screen: LeadsScreen },
-  { key: 'pipeline', label: 'Pipeline', perm: 'lead:read', module: 'pipeline', Screen: PipelineScreen },
-  { key: 'tasks', label: 'Tasks', perm: 'task:read', module: 'tasks', Screen: TasksScreen },
-  { key: 'marketing', label: 'Marketing', perm: 'ai:use', module: 'marketing', Screen: MarketingScreen },
-  { key: 'you', label: 'You', perm: 'report:read', module: 'settings', Screen: SettingsScreen },
+  { key: 'today', labelKey: 'mobile.tabs.today', perm: 'lead:read', module: 'home', Screen: TodayScreen },
+  { key: 'leads', labelKey: 'mobile.tabs.leads', perm: 'lead:read', module: 'leads', Screen: LeadsScreen },
+  { key: 'pipeline', labelKey: 'mobile.tabs.pipeline', perm: 'lead:read', module: 'pipeline', Screen: PipelineScreen },
+  { key: 'tasks', labelKey: 'mobile.tabs.tasks', perm: 'task:read', module: 'tasks', Screen: TasksScreen },
+  { key: 'marketing', labelKey: 'mobile.tabs.marketing', perm: 'ai:use', module: 'marketing', Screen: MarketingScreen },
+  { key: 'you', labelKey: 'mobile.tabs.you', perm: 'report:read', module: 'settings', Screen: SettingsScreen },
 ];

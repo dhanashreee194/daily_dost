@@ -9,6 +9,7 @@ import { clearSession, offlineExpired, OfflineError, onSessionEnded, readSession
 import { SessionProvider } from './session-context';
 import { AuthedApp } from './Shell';
 import { loadThemePreference, t, type ThemePreference } from '../ui/theme';
+import { LocaleProvider, useLocale } from './locale-context';
 
 /**
  * Session gate. Below it, C1's shell owns the tabs and every screen can assume a session.
@@ -22,6 +23,11 @@ import { loadThemePreference, t, type ThemePreference } from '../ui/theme';
 type Gate = 'loading' | 'login' | 'offline_expired' | 'pin_setup' | 'locked' | 'open';
 
 export default function App() {
+  return <LocaleProvider><AppContent /></LocaleProvider>;
+}
+
+function AppContent() {
+  const { t: tx } = useLocale();
   const [sess, setSess] = useState<Sess | null>(null);
   const [gate, setGate] = useState<Gate>('loading');
   const [, setThemePreference] = useState<ThemePreference>('light');
@@ -82,12 +88,11 @@ export default function App() {
       case 'offline_expired':
         return (
           <View style={{ padding: t.s[5], gap: t.s[3], marginTop: 60 }}>
-            <Text style={{ fontSize: t.text.xl, fontWeight: '800', color: t.ink }}>Connect to continue</Text>
+          <Text style={{ fontSize: t.text.xl, fontWeight: '800', color: t.ink }}>{tx('mobile.auth.connectTitle')}</Text>
             <Text style={{ color: t.muted }}>
-              This phone has been offline longer than your workspace allows. Connect to the internet once to keep using SimpleCRM.
-              Your unsynced changes are still on this phone.
+              {tx('mobile.auth.offlineMessage')}
             </Text>
-            <Button title="Try again" color={t.brand} onPress={() => sess && void admit(sess, true)} />
+            <Button title={tx('common.retry')} color={t.brand} onPress={() => sess && void admit(sess, true)} />
           </View>);
       case 'open':
         return sess

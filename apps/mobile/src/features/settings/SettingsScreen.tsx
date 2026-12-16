@@ -5,15 +5,11 @@ import { useSession } from '../../app/session-context';
 import { useSettings } from '../../app/settings-context';
 import type { ScreenProps } from '../../app/routes';
 import { card, h1, loadThemePreference, setThemePreference, sub, t, type ThemePreference } from '../../ui/theme';
-
-const STATUS: Record<string, string> = {
-  idle: 'Everything is synced', syncing: 'Syncing…',
-  offline: 'Offline — your changes are saved on this phone', error: 'The last sync failed; it will retry',
-  upgrade: 'Update required before syncing', wiped: 'Local data cleared',
-};
+import { useLocale } from '../../app/locale-context';
 
 /** C1 · The "You" tab: who you are, what the app is doing, and the way out. */
 export function SettingsScreen({ sync, onSignOut }: ScreenProps) {
+  const { locale, setLocale, t: tx, tPlural } = useLocale();
   const { name, email, role } = useSession().user;
   const settings = useSettings();
   const [lock, setLock] = useState<LockPrefs>(DEFAULT_LOCK_PREFS);
@@ -21,20 +17,35 @@ export function SettingsScreen({ sync, onSignOut }: ScreenProps) {
   const [, refreshTheme] = useState(0);
   useEffect(() => { void getLockPrefs().then(setLock); void loadThemePreference().then(setTheme); }, []);
   const saveLock = (p: LockPrefs) => { setLock(p); void setLockPrefs(p); };
-  const delayLabel = (s: number) => (s === 0 ? 'Immediately' : s < 3600 ? `${s / 60} min` : `${s / 3600} h`);
+  const delayLabel = (s: number) => s === 0 ? tx('mobile.settings.immediately') : s < 3600 ? tx('mobile.settings.minutes', { count: s / 60 }) : tx('mobile.settings.hours', { count: s / 3600 });
+  const syncStatus: Record<string, string> = { idle: 'mobile.settings.syncIdle', syncing: 'mobile.settings.syncing', offline: 'mobile.settings.syncOffline', error: 'mobile.settings.syncError', upgrade: 'mobile.settings.syncUpgrade', wiped: 'mobile.settings.syncWiped' };
 
   return (
     <ScrollView contentContainerStyle={{ padding: t.s[4] }}>
       <Text style={h1()}>{name}</Text>
-      <Text style={sub()}>{email} · {role.replace('_', ' ')}</Text>
+      <Text style={sub()}>{email} · {tx(`mobile.settings.roles.${role}` as 'mobile.settings.roles.owner' | 'mobile.settings.roles.sales_manager' | 'mobile.settings.roles.sales_exec' | 'mobile.settings.roles.marketing_manager' | 'mobile.settings.roles.viewer')}</Text>
 
       <View style={card()}>
-        <Text style={{ fontWeight: '700', color: t.ink, marginBottom: t.s[2] }}>Appearance</Text>
-        <View accessibilityRole="radiogroup" accessibilityLabel="Appearance preference" style={{ flexDirection: 'row', gap: t.s[2] }}>
+        <Text style={{ fontWeight: '700', color: t.ink, marginBottom: t.s[2] }}>{tx('mobile.language')}</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: t.s[2] }}>
+          {(['en', 'hi', 'mr'] as const).map((choice) => (
+            <Pressable key={choice} accessibilityRole="radio" accessibilityState={{ selected: locale === choice }}
+              accessibilityLabel={tx(`mobile.languages.${choice}` as 'mobile.languages.en' | 'mobile.languages.hi' | 'mobile.languages.mr')}
+              onPress={() => void setLocale(choice)}
+              style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: t.s[3], borderRadius: t.r.md, borderWidth: 1,
+                borderColor: locale === choice ? t.brandInk : t.line, backgroundColor: locale === choice ? t.brandSoft : t.surface }}>
+              <Text style={{ color: t.ink }}>{tx(`mobile.languages.${choice}` as 'mobile.languages.en' | 'mobile.languages.hi' | 'mobile.languages.mr')}</Text>
+            </Pressable>))}
+        </View>
+      </View>
+
+      <View style={card()}>
+        <Text style={{ fontWeight: '700', color: t.ink, marginBottom: t.s[2] }}>{tx('mobile.settings.appearance')}</Text>
+        <View accessibilityRole="radiogroup" accessibilityLabel={tx('mobile.settings.appearanceLabel')} style={{ flexDirection: 'row', gap: t.s[2] }}>
           {(['light', 'dark', 'system'] as const).map((choice) => (
             <Pressable key={choice} accessibilityRole="radio" accessibilityState={{ selected: theme === choice }}
-              accessibilityLabel={`${choice[0].toUpperCase() + choice.slice(1)} theme`}
-              accessibilityHint="Changes app appearance and saves your preference"
+              accessibilityLabel={tx(`mobile.settings.${choice}` as 'mobile.settings.light' | 'mobile.settings.dark' | 'mobile.settings.system')}
+              accessibilityHint={tx('mobile.settings.themeHint')}
               onPress={() => { setTheme(choice); refreshTheme((v) => v + 1); void setThemePreference(choice); }}
               style={{ width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: t.r.md, borderWidth: 1,
                 borderColor: theme === choice ? t.brandInk : t.line, backgroundColor: theme === choice ? t.brandSoft : t.surface }}>
@@ -44,29 +55,29 @@ export function SettingsScreen({ sync, onSignOut }: ScreenProps) {
       </View>
 
       <View style={card()}>
-        <Text style={{ fontWeight: '700', color: t.ink }}>Sync</Text>
-        <Text style={{ color: t.muted }}>{STATUS[sync.status.s] ?? sync.status.s}</Text>
-        {sync.status.p > 0 && <Text style={{ color: t.warn }}>{sync.status.p} change{sync.status.p === 1 ? '' : 's'} waiting</Text>}
+        <Text style={{ fontWeight: '700', color: t.ink }}>{tx('mobile.settings.sync')}</Text>
+        <Text style={{ color: t.muted }}>{tx((syncStatus[sync.status.s] ?? 'mobile.settings.syncError') as 'mobile.settings.syncIdle')}</Text>
+        {sync.status.p > 0 && <Text style={{ color: t.warn }}>{tPlural('mobile.settings.syncChanges', sync.status.p)}</Text>}
         {sync.progress && (
           <Text style={{ color: t.muted }}>
             {sync.progress.state === 'wiped'
-              ? 'Local data cleared'
-              : `Initial sync ${sync.progress.state}: ${sync.progress.rowsProcessed} changes across ${sync.progress.pagesProcessed} pages · cursor ${sync.progress.cursor}${sync.progress.resumed ? ' · resumed' : ''}`}
+              ? tx('mobile.settings.syncWiped')
+              : `${tx('mobile.shell.initialSync')} ${tx(`mobile.settings.progress.${sync.progress.state}` as 'mobile.settings.progress.started' | 'mobile.settings.progress.page' | 'mobile.settings.progress.complete' | 'mobile.settings.progress.interrupted' | 'mobile.settings.progress.wiped')}: ${sync.progress.rowsProcessed} · ${sync.progress.pagesProcessed} ${tx('mobile.shell.pages')}`}
           </Text>
         )}
         <Pressable accessibilityRole="button" onPress={() => void sync.sync()} style={{ minHeight: 44, justifyContent: 'center' }}>
-          <Text style={{ color: t.brand, fontWeight: '700' }}>Sync now</Text>
+          <Text style={{ color: t.brand, fontWeight: '700' }}>{tx('mobile.settings.syncNow')}</Text>
         </Pressable>
       </View>
 
       <View style={card()}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 44 }}>
-          <Text style={{ fontWeight: '700', color: t.ink }}>App lock</Text>
-          <Switch accessibilityLabel="App lock" value={lock.enabled} onValueChange={(enabled) => saveLock({ ...lock, enabled })} />
+          <Text style={{ fontWeight: '700', color: t.ink }}>{tx('mobile.settings.appLock')}</Text>
+          <Switch accessibilityLabel={tx('mobile.settings.appLock')} value={lock.enabled} onValueChange={(enabled) => saveLock({ ...lock, enabled })} />
         </View>
         {lock.enabled && (
           <>
-            <Text style={{ color: t.muted }}>Lock after leaving the app for</Text>
+            <Text style={{ color: t.muted }}>{tx('mobile.settings.lockAfter')}</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: t.s[2] }}>
               {LOCK_DELAYS.map((d) => (
                 <Pressable key={d} accessibilityRole="button" accessibilityState={{ selected: lock.delaySec === d }}
@@ -80,17 +91,17 @@ export function SettingsScreen({ sync, onSignOut }: ScreenProps) {
       </View>
 
       <View style={card()}>
-        <Text style={{ fontWeight: '700', color: t.ink }}>This workspace</Text>
-        <Text style={{ color: t.muted }}>Stages: {settings.stages.join(' › ')}</Text>
-        <Text style={{ color: t.muted }}>Currency: {settings.currency} · Numbers: {settings.defaultRegion}</Text>
+        <Text style={{ fontWeight: '700', color: t.ink }}>{tx('mobile.settings.workspace')}</Text>
+        <Text style={{ color: t.muted }}>{tx('mobile.settings.stages', { stages: settings.stages.join(' › ') })}</Text>
+        <Text style={{ color: t.muted }}>{tx('mobile.settings.currencyRegion', { currency: settings.currency, region: settings.defaultRegion })}</Text>
       </View>
 
       <Pressable accessibilityRole="button" onPress={onSignOut}
         style={{ ...card(), borderColor: t.danger, alignItems: 'center', minHeight: 48, justifyContent: 'center' }}>
-        <Text style={{ color: t.danger, fontWeight: '700' }}>Sign out</Text>
+        <Text style={{ color: t.danger, fontWeight: '700' }}>{tx('auth.signOut')}</Text>
       </Pressable>
       <Text style={{ color: t.muted, fontSize: t.text.xs }}>
-        Signing out clears this phone's copy of the data. Anything not yet synced is lost, so sync first.
+        {tx('mobile.settings.signOutWarning')}
       </Text>
     </ScrollView>
   );

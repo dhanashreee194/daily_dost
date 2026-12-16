@@ -6,6 +6,7 @@ import { useStages } from '../../app/settings-context';
 import type { ScreenProps } from '../../app/routes';
 import { card, h1, sub, t } from '../../ui/theme';
 import { LeadForm } from './LeadForm';
+import { useLocale } from '../../app/locale-context';
 
 type LeadRow = SyncRow & {
   name: string; company?: string | null; phone?: string | null; email?: string | null; interest?: string | null;
@@ -20,13 +21,14 @@ const ROW_GAP = t.s[2];
 type Indexed = { lead: LeadRow; hay: string; score: number };
 
 const LeadItem = memo(function LeadItem({ item, onOpen }: { item: Indexed; onOpen: (id: string) => void }) {
+  const { t: tx, locale } = useLocale();
   const l = item.lead;
   return (
     <Pressable style={{ ...card(), height: ROW_H, marginBottom: ROW_GAP, justifyContent: 'center' }} accessibilityRole="button"
-      accessibilityLabel={`Open ${l.name}`} onPress={() => onOpen(l.id)}>
+      accessibilityLabel={tx('mobile.leads.openLead', { name: l.name })} onPress={() => onOpen(l.id)}>
       <Text numberOfLines={1} style={{ fontWeight: '700', color: t.ink }}>{l.name}</Text>
       <Text numberOfLines={1} style={{ color: t.muted, fontSize: t.text.sm }}>
-        {[l.company, l.stage, l.temp].filter(Boolean).join(' · ')} · score {item.score}
+        {[l.company, l.stage, l.temp].filter(Boolean).join(' · ')} · {tx('mobile.home.score', { score: new Intl.NumberFormat(`${locale}-IN`).format(item.score) })}
       </Text>
     </Pressable>
   );
@@ -39,6 +41,7 @@ const field = () => ({
 
 /** M4d · Leads on mobile: search, capture, and the one lead a tap opens. */
 export function LeadsScreen({ sync, openLead, openLeadId }: ScreenProps) {
+  const { t: tx, tPlural, locale } = useLocale();
   const sess = useSession();
   const role = sess.user.role;
   const { stages, lostStage } = useStages();
@@ -61,16 +64,16 @@ export function LeadsScreen({ sync, openLead, openLeadId }: ScreenProps) {
 
   return (
     <View style={{ flex: 1, padding: t.s[4] }}>
-      <Text style={h1()}>Leads</Text>
-      <Text style={sub()}>{all.length} in your list</Text>
+      <Text style={h1()}>{tx('mobile.tabs.leads')}</Text>
+      <Text style={sub()}>{tPlural('mobile.leads.inList', all.length, { count: new Intl.NumberFormat(`${locale}-IN`).format(all.length) })}</Text>
 
-      <TextInput value={q} onChangeText={setQ} placeholder="Search name, company, phone or tag" accessibilityLabel="Search leads"
+      <TextInput value={q} onChangeText={setQ} placeholder={tx('mobile.leads.search')} accessibilityLabel={tx('mobile.leads.searchLabel')}
         style={{ ...field(), marginBottom: t.s[3] }} />
 
       {can(role, 'lead:create') && (
         <Pressable accessibilityRole="button" onPress={() => setAdding(true)}
           style={{ backgroundColor: t.brand, borderRadius: t.r.md, padding: t.s[3], alignItems: 'center', marginBottom: t.s[3], minHeight: 48, justifyContent: 'center' }}>
-          <Text style={{ color: t.onBrand, fontWeight: '700' }}>Add a lead</Text>
+          <Text style={{ color: t.onBrand, fontWeight: '700' }}>{tx('mobile.leads.add')}</Text>
         </Pressable>)}
 
       <FlatList
@@ -83,7 +86,7 @@ export function LeadsScreen({ sync, openLead, openLeadId }: ScreenProps) {
         windowSize={9}
         removeClippedSubviews
         ListEmptyComponent={<Text style={{ color: t.muted }}>
-          {q ? 'Nothing matches that search.' : 'No leads yet. They appear here after the first sync.'}
+          {q ? tx('mobile.leads.noSearch') : tx('mobile.leads.empty')}
         </Text>} />
 
       <Modal visible={adding} animationType="slide" onRequestClose={() => setAdding(false)}>
@@ -114,6 +117,7 @@ function LeadSheet({ lead, stages, lostStage, canEdit, onStage, onEdit, onClose 
   lead: LeadRow; stages: readonly string[]; lostStage: string; canEdit: boolean;
   onStage: (stage: string, lostReason?: string) => void; onEdit: () => void; onClose: () => void;
 }) {
+  const { t: tx, locale } = useLocale();
   const digits = (lead.phone ?? '').replace(/\D/g, '');
   const action = (label: string, onPress: () => void, primary = false) => (
     <Pressable accessibilityRole="button" onPress={onPress}
@@ -126,35 +130,35 @@ function LeadSheet({ lead, stages, lostStage, canEdit, onStage, onEdit, onClose 
   const [askWhy, setAskWhy] = useState(false);
   return (
     <ScrollView contentContainerStyle={{ padding: t.s[4], backgroundColor: t.bg, flexGrow: 1 }}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ minHeight: 44, justifyContent: 'center' }}>
-        <Text style={{ color: t.brand, fontWeight: '700' }}>‹ Back</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={tx('mobile.leads.close')} onPress={onClose} style={{ minHeight: 44, justifyContent: 'center' }}>
+        <Text style={{ color: t.brand, fontWeight: '700' }}>{tx('mobile.leads.back')}</Text>
       </Pressable>
       <Text style={h1()}>{lead.name}</Text>
-      <Text style={sub()}>{[lead.company, lead.interest].filter(Boolean).join(' · ') || 'No company yet'}</Text>
+      <Text style={sub()}>{[lead.company, lead.interest].filter(Boolean).join(' · ') || tx('mobile.leads.noCompany')}</Text>
 
       <View style={{ flexDirection: 'row', gap: t.s[2], marginBottom: t.s[3] }}>
-        {lead.phone ? action('Call', () => void Linking.openURL(`tel:${lead.phone}`), true) : null}
-        {digits ? action('WhatsApp', () => void Linking.openURL(`https://wa.me/${digits}`)) : null}
-        {canEdit ? action('Edit', onEdit) : null}
+        {lead.phone ? action(tx('mobile.leads.call'), () => void Linking.openURL(`tel:${lead.phone}`), true) : null}
+        {digits ? action(tx('mobile.leads.whatsapp'), () => void Linking.openURL(`https://wa.me/${digits}`)) : null}
+        {canEdit ? action(tx('mobile.leads.edit'), onEdit) : null}
       </View>
 
       <View style={card()}>
-        <Row label="Phone" value={lead.phone} />
-        <Row label="Email" value={lead.email} />
-        <Row label="Source" value={lead.source} />
-        <Row label="Temperature" value={lead.temp} />
-        <Row label="Value" value={lead.valueMinor ? `${lead.currency ?? ''} ${(lead.valueMinor / 100).toLocaleString('en-IN')}` : null} />
-        <Row label="Next action" value={lead.nextAction} />
-        <Row label="Tags" value={(lead.tags ?? []).length ? (lead.tags ?? []).map((x) => `#${x}`).join(' ') : null} />
-        <Row label="WhatsApp" value={lead.waOptIn ? 'Agreed to be contacted' : null} />
+        <Row label={tx('mobile.leads.phone')} value={lead.phone} />
+        <Row label={tx('mobile.leads.email')} value={lead.email} />
+        <Row label={tx('mobile.leads.source')} value={lead.source} />
+        <Row label={tx('mobile.leads.temperature')} value={tx(`mobile.leads.temperatureValues.${lead.temp}` as 'mobile.leads.temperatureValues.Hot' | 'mobile.leads.temperatureValues.Warm' | 'mobile.leads.temperatureValues.Cold')} />
+        <Row label={tx('mobile.leads.value')} value={lead.valueMinor ? new Intl.NumberFormat(`${locale}-IN`, { style: 'currency', currency: lead.currency ?? 'INR' }).format(lead.valueMinor / 100) : null} />
+        <Row label={tx('mobile.leads.nextAction')} value={lead.nextAction} />
+        <Row label={tx('mobile.leads.tags')} value={(lead.tags ?? []).length ? (lead.tags ?? []).map((x) => `#${x}`).join(' ') : null} />
+        <Row label={tx('mobile.leads.whatsapp')} value={lead.waOptIn ? tx('mobile.leads.agreed') : null} />
       </View>
 
       <View style={card()}>
-        <Text style={{ fontWeight: '700', color: t.ink }}>Lead score {score.score}/100</Text>
+        <Text style={{ fontWeight: '700', color: t.ink }}>{tx('mobile.leads.leadScore', { score: new Intl.NumberFormat(`${locale}-IN`).format(score.score) })}</Text>
         <Text style={{ color: t.muted, fontSize: t.text.sm }}>{score.reasons.join(' · ')}</Text>
       </View>
 
-      <Text style={{ fontWeight: '700', color: t.ink, marginBottom: t.s[2] }}>Stage</Text>
+      <Text style={{ fontWeight: '700', color: t.ink, marginBottom: t.s[2] }}>{tx('mobile.leads.stage')}</Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: t.s[2] }}>
         {stages.map((s) => {
           const on = s === lead.stage;
@@ -170,20 +174,23 @@ function LeadSheet({ lead, stages, lostStage, canEdit, onStage, onEdit, onClose 
         })}
       </View>
       {askWhy && (
-        <View style={{ ...card(), marginTop: t.s[3] }} accessibilityRole="radiogroup" accessibilityLabel="Why was this lead lost?">
-          <Text style={{ fontWeight: '700', color: t.ink, marginBottom: t.s[2] }}>Why was it lost?</Text>
+        <View style={{ ...card(), marginTop: t.s[3] }} accessibilityRole="radiogroup" accessibilityLabel={tx('mobile.leads.lostGroupLabel')}>
+          <Text style={{ fontWeight: '700', color: t.ink, marginBottom: t.s[2] }}>{tx('mobile.leads.lostWhy')}</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: t.s[2] }}>
-            {LOST_REASONS.map((r) => (
+            {LOST_REASONS.map((r) => {
+              const reasonKey = ({ 'Price too high': 'price', 'Went with a competitor': 'competitor', 'No budget': 'budget', 'Not the right time': 'timing', 'Stopped responding': 'response', 'Not a real lead': 'notLead' } as const)[r];
+              return (
               <Pressable key={r} accessibilityRole="button" onPress={() => { setAskWhy(false); onStage(lostStage, r); }}
                 style={{ paddingVertical: t.s[2], paddingHorizontal: t.s[3], borderRadius: t.r.pill, minHeight: 44, justifyContent: 'center', borderWidth: 1, borderColor: t.line, backgroundColor: t.surface }}>
-                <Text style={{ color: t.ink }}>{r}</Text>
-              </Pressable>))}
+                <Text style={{ color: t.ink }}>{tx(`mobile.leads.lostReasons.${reasonKey}` as 'mobile.leads.lostReasons.price' | 'mobile.leads.lostReasons.competitor' | 'mobile.leads.lostReasons.budget' | 'mobile.leads.lostReasons.timing' | 'mobile.leads.lostReasons.response' | 'mobile.leads.lostReasons.notLead')}</Text>
+              </Pressable>);
+            })}
           </View>
           <Pressable accessibilityRole="button" onPress={() => setAskWhy(false)} style={{ minHeight: 44, justifyContent: 'center' }}>
-            <Text style={{ color: t.muted }}>Keep it open</Text>
+            <Text style={{ color: t.muted }}>{tx('mobile.leads.keepOpen')}</Text>
           </Pressable>
         </View>)}
-      {!canEdit && <Text style={{ color: t.muted, fontSize: t.text.xs, marginTop: t.s[2] }}>You can see this lead but not change it.</Text>}
+      {!canEdit && <Text style={{ color: t.muted, fontSize: t.text.xs, marginTop: t.s[2] }}>{tx('mobile.leads.readOnly')}</Text>}
 
       {lead.note ? <View style={{ ...card(), marginTop: t.s[4] }}><Text style={{ color: t.ink }}>{lead.note}</Text></View> : null}
     </ScrollView>
