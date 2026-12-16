@@ -126,7 +126,33 @@ describe('authentication storage', () => {
     await expect(auth.initializeAuthStorage()).resolves.toBeUndefined();
 
     expect(auth.loadSession()).toBeNull();
-    expect(values.has('simplecrm.session')).toBe(false);
+    expect(values.has('simplecrm.session')).toBe(true);
+    expect(auth.getAuthStorageError()).toMatch(/Secure token storage is unavailable/);
+  });
+
+  it('keeps the legacy localStorage session when migrating its token to the keychain fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === 'get_refresh_token') return null;
+      if (command === 'set_refresh_token') throw new Error('keychain denied access');
+      throw new Error(`Unexpected keychain command: ${command}`);
+    });
+    const { auth, values } = await setup(true);
+    const legacy = {
+      ...loginBody(),
+      offlineUntil: Date.now() + 86_400_000,
+      offlineDays: 14,
+      deviceId: 'test-device',
+    };
+    values.set('simplecrm.session', JSON.stringify(legacy));
+
+    await expect(auth.initializeAuthStorage()).resolves.toBeUndefined();
+
+    expect(auth.loadSession()).toBeNull();
+    expect(JSON.parse(values.get('simplecrm.session') ?? 'null')).toMatchObject({
+      refreshToken: 'refresh-secret',
+    });
+    expect(values.has('simplecrm.desktop.session')).toBe(false);
     expect(auth.getAuthStorageError()).toMatch(/Secure token storage is unavailable/);
   });
 

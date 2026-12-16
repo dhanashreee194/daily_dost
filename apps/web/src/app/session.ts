@@ -97,7 +97,6 @@ async function initializeDesktopAuthStorage(): Promise<void> {
       const saved = JSON.parse(raw) as (Session & { accessToken?: string }) | null;
       if (saved?.refreshToken && saved.user) legacy = saved;
     }
-    localStorage.removeItem(KEY);
 
     const savedMetadata = JSON.parse(localStorage.getItem(DESKTOP_SESSION_KEY) ?? 'null') as unknown;
     const metadata = isSessionMetadata(savedMetadata)
@@ -120,18 +119,13 @@ async function initializeDesktopAuthStorage(): Promise<void> {
       if (!isSessionMetadata(savedMetadata)) {
         localStorage.setItem(DESKTOP_SESSION_KEY, JSON.stringify(metadata));
       }
+      localStorage.removeItem(KEY);
       desktopSession = { ...metadata, refreshToken };
       clearStorageError();
     }
+    if (refreshToken && !metadata) localStorage.removeItem(KEY);
   } catch (error) {
     desktopSession = null;
-    for (const key of [KEY, DESKTOP_SESSION_KEY]) {
-      try {
-        localStorage.removeItem(key);
-      } catch (removeError) {
-        console.error('Could not remove desktop authentication data from localStorage', removeError);
-      }
-    }
     reportStorageError(error);
   }
 }

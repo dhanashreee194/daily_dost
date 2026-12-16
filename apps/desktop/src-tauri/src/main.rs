@@ -121,6 +121,22 @@ mod tests {
     }
 
     #[test]
+    fn content_security_policy_disallows_inline_scripts() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("valid Tauri config");
+        let csp = config["app"]["security"]["csp"]
+            .as_str()
+            .expect("desktop CSP must be configured");
+        let script_source = csp
+            .split(';')
+            .map(str::trim)
+            .find(|directive| directive.starts_with("script-src "))
+            .expect("CSP must define script-src");
+
+        assert_eq!(script_source, "script-src 'self'");
+    }
+
+    #[test]
     fn persisted_window_state_includes_size_position_and_maximized_state() {
         let flags = window_state_flags();
         assert!(flags.contains(StateFlags::SIZE));

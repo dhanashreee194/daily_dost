@@ -1,6 +1,7 @@
 import { isTauriRuntime } from './tauri-runtime';
+import { ROUTES } from './routes';
 
-const APP_ROUTES = new Set(['/', '/leads', '/pipeline', '/tasks', '/marketing']);
+const APP_ROUTES = new Set(ROUTES.map(({ path }) => path));
 
 export function resolveDeepLinkRoute(value: string): string | null {
   try {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { initializeDeepLinkHandling, resolveDeepLinkRoute } from './deep-links';
+import { ROUTES } from './routes';
 
 describe('desktop deep links', () => {
   afterEach(() => {
@@ -8,9 +9,9 @@ describe('desktop deep links', () => {
   });
 
   it('maps only registered application routes', () => {
-    expect(resolveDeepLinkRoute('simplecrm://leads')).toBe('/leads');
-    expect(resolveDeepLinkRoute('simplecrm:///pipeline')).toBe('/pipeline');
-    expect(resolveDeepLinkRoute('simplecrm://app/tasks')).toBe('/tasks');
+    for (const { path } of ROUTES) {
+      expect(resolveDeepLinkRoute(`simplecrm://app${path}`)).toBe(path);
+    }
     expect(resolveDeepLinkRoute('https://example.com/leads')).toBeNull();
     expect(resolveDeepLinkRoute('simplecrm://leads?token=secret')).toBeNull();
     expect(resolveDeepLinkRoute('simplecrm://unknown')).toBeNull();
