@@ -10,8 +10,17 @@
     "frontendDist": "../../web/dist"
   },
   "app": {
-    "windows": [{ "title": "SimpleCRM", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 600 }],
-    "security": { "csp": null }
+    "windows": [{ "label": "main", "title": "SimpleCRM", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 600 }],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data:; connect-src 'self' ipc: http://ipc.localhost http://localhost:3000 ws://localhost:5173 https:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["simplecrm"]
+      }
+    }
   },
   "bundle": {
     "active": true,

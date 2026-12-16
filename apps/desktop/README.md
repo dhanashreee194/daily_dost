@@ -2,6 +2,10 @@
 
 Tauri 2 wraps the **same web build** (`apps/web`). Offline data lives in the WebView's IndexedDB
 (same `DexieAdapter` as web) — switch to SQLite via `tauri-plugin-sql` later by implementing `StorageAdapter`.
+The shell enforces a single running instance, restores window geometry, and handles `simplecrm:` links
+for the app's registered routes. Refresh tokens are stored in the macOS Keychain or Windows Credential
+Manager; access tokens remain in memory. Desktop session startup waits for keychain initialization
+without blocking React, and secure-storage failures are shown rather than falling back to `localStorage`.
 
 Prereqs: Rust (https://rustup.rs), Windows: WebView2 (bundled bootstrapper), macOS: Xcode CLT.
 
