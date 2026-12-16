@@ -5,7 +5,7 @@ import { useSession } from '../../app/session-context';
 import { useStages } from '../../app/settings-context';
 import type { Lead } from '../../app/types';
 import { engine, useRows } from '../../sync/store';
-import { money } from '../../ui/format';
+import { useLocale } from '../../app/locale-context';
 import { LostReasonDialog } from './LostReasonDialog';
 
 const DRAG_TYPE = 'application/x-simplecrm-lead';
@@ -21,6 +21,7 @@ const DRAG_TYPE = 'application/x-simplecrm-lead';
  * with a reason (B9).
  */
 export function Pipeline() {
+  const { t, tPlural, formatCurrency, formatNumber } = useLocale();
   const role = useSession().user.role;
   const { stages, lostStage } = useStages();
   const canEdit = can(role, 'lead:update');
@@ -39,22 +40,22 @@ export function Pipeline() {
   const move = (l: Lead, to: string) => {
     const plan = planStageMove(l as Lead & { lostReason?: string | null }, to, { stages, lostStage }, canEdit);
     if (plan.action === 'move') {
-      engine!.mutate('leads', l.id, plan.patch).catch((e: Error) => setNotice(e.message)); // B3: e.g. offline window ran out
+      engine!.mutate('leads', l.id, plan.patch).catch(() => setNotice(t('web.pipeline.actionFailed'))); // B3: e.g. offline window ran out
       setNotice('');
     } else if (plan.action === 'ask_reason') setLosing(l);
-    else if (plan.action === 'refuse') setNotice(plan.why);
+    else if (plan.action === 'refuse') setNotice(t('web.pipeline.moveRefused'));
   };
 
   return (
     <section>
-      <h1>Pipeline</h1>
-      <div className="sub">See where your opportunities are.{canEdit && ' Drag a card to move it.'}</div>
+      <h1>{t('web.pipeline.title')}</h1>
+      <div className="sub">{t('web.pipeline.intro')}{canEdit && ` ${t('web.pipeline.dragHint')}`}</div>
       {notice && <div className="note" role="status">{notice}</div>}
       <div className="board">
         {stages.map((s) => {
           const items = leads.filter((l) => l.stage === s);
           return (
-            <div key={s} className={`col ${over === s ? 'drop' : ''}`} role="region" aria-label={`${s}, ${items.length} lead${items.length === 1 ? '' : 's'}`}
+            <div key={s} className={`col ${over === s ? 'drop' : ''}`} role="region" aria-label={tPlural('web.pipeline.stageRegion', items.length, { stage: s })}
               onDragOver={(e) => { if (canEdit && e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver(s); } }}
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null); }}
               onDrop={(e) => {
@@ -62,21 +63,21 @@ export function Pipeline() {
                 const lead = all.find((l) => l.id === e.dataTransfer.getData(DRAG_TYPE));
                 if (lead) move(lead, s);
               }}>
-              <h3>{s}<span>{items.length} · {money(items.reduce((n, l) => n + l.valueMinor, 0))}</span></h3>
+              <h3>{s}<span>{formatNumber(items.length)} · {formatCurrency(items.reduce((n, l) => n + l.valueMinor, 0) / 100)}</span></h3>
               {items.map((l) => (
                 <div className="card" key={l.id} role="button" tabIndex={0} draggable={canEdit}
-                  aria-roledescription={canEdit ? 'draggable lead' : undefined}
+                  aria-roledescription={canEdit ? t('web.pipeline.draggableLead') : undefined}
                   onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, l.id); e.dataTransfer.effectAllowed = 'move'; }}
                   onDragEnd={() => setOver(null)}
                   onClick={() => openLead(l.id)} onKeyDown={(e) => e.key === 'Enter' && openLead(l.id)}>
                   <b>{l.name}</b><small>{l.company}</small>
                   {canEdit && (
-                    <select aria-label={`Move ${l.name} to stage`} value={l.stage} onClick={(e) => e.stopPropagation()}
+                    <select aria-label={t('web.pipeline.moveLead', { name: l.name })} value={l.stage} onClick={(e) => e.stopPropagation()}
                       onKeyDown={(e) => e.stopPropagation()} onChange={(e) => move(l, e.target.value)}>
                       {stages.map((x) => <option key={x}>{x}</option>)}
                     </select>)}
                 </div>))}
-              {!items.length && <div className="col-empty">{canEdit ? 'Drop a lead here' : 'No leads'}</div>}
+              {!items.length && <div className="col-empty">{canEdit ? t('web.pipeline.dropLead') : t('web.pipeline.noLeads')}</div>}
             </div>);
         })}
       </div>

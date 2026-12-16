@@ -6,6 +6,8 @@
     "loading": "लोड हो रहा है…",
     "retry": "फिर से कोशिश करें",
     "search": "खोजें",
+    "language": "भाषा",
+    "noDate": "कोई तारीख नहीं",
     "welcome": "स्वागत है, {{name}}",
     "itemCount": {
       "one": "{{count}} आइटम",

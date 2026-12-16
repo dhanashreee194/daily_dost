@@ -119,7 +119,9 @@ export async function loadCatalogs(catalogDirectory = path.join(path.dirname(fil
   const errors = [];
   for (const locale of LOCALES) {
     try {
-      catalogs[locale] = JSON.parse(await readFile(path.join(catalogDirectory, `${locale}.json`), 'utf8'));
+      const base = JSON.parse(await readFile(path.join(catalogDirectory, `${locale}.json`), 'utf8'));
+      const web = JSON.parse(await readFile(path.join(catalogDirectory, 'web', `${locale}.json`), 'utf8'));
+      catalogs[locale] = { ...base, web };
     } catch (error) {
       errors.push(`${locale}: could not read catalog (${error instanceof Error ? error.message : String(error)})`);
     }

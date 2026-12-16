@@ -1,16 +1,17 @@
 import { useMemo, useState } from 'react';
-import { guessImportMapping, LEAD_IMPORT_FIELDS, previewCsv, type LeadImportField } from '@simplecrm/shared';
+import { guessImportMapping, LEAD_IMPORT_FIELDS, previewCsv, type LeadImportField, type TranslationKey } from '@simplecrm/shared';
 import { api } from '../../app/session';
 import { engine } from '../../sync/store';
 import { Modal } from '../../ui/Modal';
+import { useLocale } from '../../app/locale-context';
 
 interface ReportRow { row: number; action: 'create' | 'skip' | 'error'; reason?: string; duplicateOf?: string; name?: string }
 interface Report { dryRun: boolean; total: number; created: number; skipped: number; errors: number; rows: ReportRow[] }
 
 const MAX_BYTES = 5_000_000; // the API's limit (docs/openapi.yaml, /v1/leads/import)
-const FIELD_LABEL: Record<LeadImportField, string> = {
-  name: 'Name', company: 'Company', phone: 'Phone', email: 'Email', interest: 'Interested in', source: 'Source',
-  stage: 'Stage', temp: 'Temperature', valueMinor: 'Value (in paise / cents)', note: 'Note',
+const FIELD_LABEL: Record<LeadImportField, TranslationKey> = {
+  name: 'web.leadForm.name', company: 'web.leadForm.company', phone: 'web.leadForm.phone', email: 'web.leadForm.email', interest: 'web.leadForm.interest', source: 'web.leadForm.source',
+  stage: 'web.leadForm.stage', temp: 'web.leadForm.temperature', valueMinor: 'web.leadList.value', note: 'web.leadForm.note',
 };
 
 /**
@@ -20,6 +21,7 @@ const FIELD_LABEL: Record<LeadImportField, string> = {
  * would skip or refuse and why, so a messy 5,000-row file is fixed before anything lands.
  */
 export function ImportWizard({ onClose }: { onClose: () => void }) {
+  const { t, tPlural, formatNumber } = useLocale();
   const [step, setStep] = useState<'file' | 'map' | 'review' | 'done'>('file');
   const [csv, setCsv] = useState('');
   const [fileName, setFileName] = useState('');
@@ -41,84 +43,83 @@ export function ImportWizard({ onClose }: { onClose: () => void }) {
       setStep(dryRun ? 'review' : 'done');
       if (!dryRun) void engine?.sync().catch(() => undefined); // bring the new leads down now
     } catch (e) {
-      setError(navigator.onLine ? `The server refused the file: ${(e as Error).message}` : 'Importing needs a connection. Your file is still here; try again once you are online.');
+      setError(navigator.onLine ? t('web.import.serverRefused', { message: (e as Error).message }) : t('web.import.importConnection'));
     } finally { setBusy(false); }
   };
 
   return (
-    <Modal title="Import leads" onClose={onClose}>
-      <ol className="steps" aria-label="Steps">
+    <Modal title={t('web.import.title')} onClose={onClose}>
+      <ol className="steps" aria-label={t('web.import.steps')}>
         {(['file', 'map', 'review', 'done'] as const).map((s, i) => (
-          <li key={s} aria-current={step === s ? 'step' : undefined} className={step === s ? 'on' : ''}>{i + 1}. {['File', 'Columns', 'Check', 'Done'][i]}</li>))}
+          <li key={s} aria-current={step === s ? 'step' : undefined} className={step === s ? 'on' : ''}>{i + 1}. {t((['web.import.fileStep', 'web.import.columnsStep', 'web.import.checkStep', 'web.import.doneStep'] as const)[i])}</li>))}
       </ol>
 
       {step === 'file' && (
         <div className="form">
-          <label htmlFor="imp-file">A CSV file with one lead per row and a header row</label>
+          <label htmlFor="imp-file">{t('web.import.csvLabel')}</label>
           <input id="imp-file" type="file" accept=".csv,text/csv" onChange={async (e) => {
             const f = e.target.files?.[0];
             setError('');
             if (!f) return;
-            if (/\.xlsx?$/i.test(f.name)) { setError('Excel files: open it, choose File → Save As → CSV, and pick that file.'); return; }
-            if (f.size > MAX_BYTES) { setError(`That file is ${(f.size / 1e6).toFixed(1)} MB; the limit is 5 MB. Split it into smaller files.`); return; }
+            if (/\.xlsx?$/i.test(f.name)) { setError(t('web.import.excelError')); return; }
+            if (f.size > MAX_BYTES) { setError(t('web.import.fileTooLarge', { size: formatNumber(f.size / 1e6, { maximumFractionDigits: 1 }) })); return; }
             const text = await f.text();
             const rows = previewCsv(text, 2);
-            if (rows.length < 2) { setError('The file needs a header row and at least one lead.'); return; }
+            if (rows.length < 2) { setError(t('web.import.fileNeedsRows')); return; }
             setCsv(text); setFileName(f.name); setMapping(guessImportMapping(rows[0])); setStep('map');
           }} />
-          <small>Up to 5 MB. Excel users: save as CSV first.</small>
+          <small>{t('web.import.fileLimit')}</small>
         </div>)}
 
       {step === 'map' && (
         <div className="form">
-          <div><b>{fileName}</b> — say what each column holds. Columns set to “Skip” are ignored.</div>
-          <div className="map-table" role="table" aria-label="Column mapping">
+          <div><b>{fileName}</b> — {t('web.import.mappingIntro')}</div>
+          <div className="map-table" role="table" aria-label={t('web.import.columnMapping')}>
             {headers.map((h, ci) => (
               <div key={h + ci} role="row" className="map-row">
                 <div role="cell"><b>{h || `(column ${ci + 1})`}</b><small>{preview.slice(1, 4).map((r) => r[ci]).filter(Boolean).join(' · ') || '—'}</small></div>
                 <div role="cell">
-                  <select aria-label={`Field for column ${h}`} value={mapping[h] ?? ''} onChange={(e) => setMapping({ ...mapping, [h]: e.target.value as LeadImportField | '' })}>
-                    <option value="">Skip</option>
-                    {LEAD_IMPORT_FIELDS.map((f) => <option key={f} value={f}>{FIELD_LABEL[f]}</option>)}
+                  <select aria-label={t('web.import.fieldForColumn', { column: h })} value={mapping[h] ?? ''} onChange={(e) => setMapping({ ...mapping, [h]: e.target.value as LeadImportField | '' })}>
+                    <option value="">{t('web.import.skip')}</option>
+                    {LEAD_IMPORT_FIELDS.map((f) => <option key={f} value={f}>{t(FIELD_LABEL[f])}</option>)}
                   </select>
                 </div>
               </div>))}
           </div>
-          {!nameMapped && <div className="err" role="alert">One column has to be the lead’s name.</div>}
-          {dupField && <div className="err" role="alert">Two columns are set to {FIELD_LABEL[dupField]}; choose one.</div>}
+          {!nameMapped && <div className="err" role="alert">{t('web.import.oneNameColumn')}</div>}
+          {dupField && <div className="err" role="alert">{t('web.import.duplicateColumns', { field: t(FIELD_LABEL[dupField]) })}</div>}
           <div className="actions">
-            <button type="button" className="btn" onClick={() => setStep('file')}>Back</button>
+            <button type="button" className="btn" onClick={() => setStep('file')}>{t('web.import.back')}</button>
             <button type="button" className="btn primary" disabled={!nameMapped || !!dupField || busy} onClick={() => void run(true)}>
-              {busy ? 'Checking…' : 'Check the file'}</button>
+              {busy ? t('web.import.checking') : t('web.import.checkFile')}</button>
           </div>
         </div>)}
 
       {step === 'review' && report && (
         <div className="form">
           <div className="note">
-            <b>Nothing has been imported yet.</b> Of {report.total} rows, <b>{report.created}</b> would be created,
-            {' '}{report.skipped} skipped as duplicates and {report.errors} refused.
+            <b>{t('web.import.nothingImported')}</b> {t('web.import.reviewSummary', { total: formatNumber(report.total), created: formatNumber(report.created), skipped: formatNumber(report.skipped), errors: formatNumber(report.errors) })}
           </div>
           {(report.errors > 0 || report.skipped > 0) && (
             <details open={report.errors > 0}>
-              <summary>Rows that would not be imported ({report.errors + report.skipped})</summary>
+              <summary>{t('web.import.rowsNotImported', { count: formatNumber(report.errors + report.skipped) })}</summary>
               <ul className="report">
                 {report.rows.filter((r) => r.action !== 'create').slice(0, 200).map((r) => (
-                  <li key={r.row}><span className={`pill ${r.action === 'error' ? 'hot' : ''}`}>line {r.row}</span> {r.name ? <b>{r.name}</b> : null} {r.reason}</li>))}
+                  <li key={r.row}><span className={`pill ${r.action === 'error' ? 'hot' : ''}`}>{t('web.import.line', { number: formatNumber(r.row) })}</span> {r.name ? <b>{r.name}</b> : null} {r.reason}</li>))}
               </ul>
-              {report.errors + report.skipped > 200 && <small>Showing the first 200.</small>}
+              {report.errors + report.skipped > 200 && <small>{t('web.import.showingFirst')}</small>}
             </details>)}
           <div className="actions">
-            <button type="button" className="btn" onClick={() => setStep('map')}>Change columns</button>
+            <button type="button" className="btn" onClick={() => setStep('map')}>{t('web.import.changeColumns')}</button>
             <button type="button" className="btn primary" disabled={!report.created || busy} onClick={() => void run(false)}>
-              {busy ? 'Importing…' : `Import ${report.created} lead${report.created === 1 ? '' : 's'}`}</button>
+              {busy ? t('web.import.importing') : tPlural('web.import.importLeads', report.created)}</button>
           </div>
         </div>)}
 
       {step === 'done' && report && (
         <div className="form">
-          <div className="note" role="status"><b>{report.created} lead{report.created === 1 ? '' : 's'} imported.</b> They appear in the list as the device syncs.</div>
-          <div className="actions"><button type="button" className="btn primary" onClick={onClose}>Done</button></div>
+          <div className="note" role="status"><b>{tPlural('web.import.importedLeads', report.created)}</b> {t('web.import.syncNotice')}</div>
+          <div className="actions"><button type="button" className="btn primary" onClick={onClose}>{t('web.import.doneStep')}</button></div>
         </div>)}
 
       {error && <div className="err" role="alert">{error}</div>}

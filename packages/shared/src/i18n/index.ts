@@ -1,6 +1,9 @@
 import en from './catalogs/en.json';
 import hi from './catalogs/hi.json';
 import mr from './catalogs/mr.json';
+import webEn from './catalogs/web/en.json';
+import webHi from './catalogs/web/hi.json';
+import webMr from './catalogs/web/mr.json';
 
 export const LOCALES = ['en', 'hi', 'mr'] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -14,8 +17,12 @@ function deepFreeze<T>(value: T): DeepReadonly<T> {
   return value as DeepReadonly<T>;
 }
 
-const catalogs = deepFreeze({ en, hi, mr });
-type EnglishCatalog = typeof en;
+const catalogs = deepFreeze({
+  en: { ...en, web: webEn },
+  hi: { ...hi, web: webHi },
+  mr: { ...mr, web: webMr },
+});
+type EnglishCatalog = typeof catalogs.en;
 type Join<Left extends string, Right extends string> = `${Left}.${Right}`;
 type StringKeys<T> = {
   [Key in keyof T & string]: T[Key] extends string

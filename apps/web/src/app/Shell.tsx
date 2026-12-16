@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { can } from '@simplecrm/shared';
+import { can, type TranslationKey } from '@simplecrm/shared';
 import { AddLead } from '../features/leads/AddLead';
 import { AddTask } from '../features/tasks/AddTask';
 import { LeadDrawer } from '../features/pipeline/LeadDrawer';
@@ -12,12 +12,14 @@ import { ROUTES } from './routes';
 import { useSession } from './session-context';
 import { OfflineBanner } from './OfflineBanner';
 import { ThemeSelector } from './ThemeSelector';
+import { LanguageSelector, useLocale } from './locale-context';
 
 /**
  * B2 · App shell: role-aware nav, search, sync status, modals and the command palette.
  * Composition only — screens live in `features/*` and are reached through ROUTES.
  */
 export function Shell({ onLogout }: { onLogout: () => void }) {
+  const { t } = useLocale();
   const session = useSession();
   const role = session.user.role;
   const nav = useMemo(() => ROUTES.filter((r) => can(role, r.perm)), [role]);
@@ -47,42 +49,43 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
   }, []);
 
   const actions: Command[] = [
-    { id: 'sync', label: 'Sync now', hint: 'Action', run: () => void syncNow().catch(() => undefined) },
-    ...(can(role, 'lead:create') ? [{ id: 'add-lead', label: 'Add a lead', hint: 'Action', run: () => setModal('lead') }] : []),
-    ...(can(role, 'task:create') ? [{ id: 'add-task', label: 'Add a task', hint: 'Action', run: () => setModal('task') }] : []),
-    { id: 'logout', label: 'Sign out', hint: 'Action', run: onLogout },
+    { id: 'sync', label: t('web.shell.syncNow'), hint: t('web.shell.action'), run: () => void syncNow().catch(() => undefined) },
+    ...(can(role, 'lead:create') ? [{ id: 'add-lead', label: t('web.shell.addLead'), hint: t('web.shell.action'), run: () => setModal('lead') }] : []),
+    ...(can(role, 'task:create') ? [{ id: 'add-task', label: t('web.shell.newTask'), hint: t('web.shell.action'), run: () => setModal('task') }] : []),
+    { id: 'logout', label: t('web.shell.signOut'), hint: t('web.shell.action'), run: onLogout },
   ];
 
   return (
     <div className="app">
-      <a className="skip" href="#main">Skip to content</a>
+      <a className="skip" href="#main">{t('web.shell.skip')}</a>
       <aside className="sidebar">
         <div className="logo"><span>●</span> SimpleCRM</div>
-        <nav className="nav" aria-label="Main">
-          {nav.map((r) => <NavLink key={r.path} to={r.path} end={r.path === '/'}>{r.label}</NavLink>)}
+        <nav className="nav" aria-label={t('web.shell.mainNavigation')}>
+          {nav.map((r) => <NavLink key={r.path} to={r.path} end={r.path === '/'}>{routeLabel(r.path, t)}</NavLink>)}
         </nav>
         <div className="small">
-          <div className="theme-picker"><span>Appearance</span><ThemeSelector value={theme} onChange={setTheme} /></div>
+          <div className="theme-picker"><span>{t('web.shell.appearance')}</span><ThemeSelector value={theme} onChange={setTheme} /></div>
+          <LanguageSelector />
           <div className="who">{session.user.name}<br />{role.replace('_', ' ')}</div>
-          <button className="btn" style={{ width: '100%' }} onClick={onLogout}>Sign out</button>
+          <button className="btn" style={{ width: '100%' }} onClick={onLogout}>{t('web.shell.signOut')}</button>
         </div>
       </aside>
 
       <main className="main" id="main">
         <header className="top">
-          <input className="search" placeholder="Search a person or company…" value={q}
-            onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+          <input className="search" placeholder={t('web.shell.searchPerson')} value={q}
+            onChange={(e) => setQ(e.target.value)} aria-label={t('web.shell.searchPerson')} />
           <div className="top-actions">
             <SyncCenter />
-            <button className="btn" onClick={() => setPalette(true)} aria-keyshortcuts="Meta+K Control+K">Search ⌘K</button>
-            <button className="btn" onClick={() => void syncNow().catch(() => undefined)}>Sync now</button>
-            {can(role, 'task:create') && <button className="btn" onClick={() => setModal('task')}>+ Task</button>}
-            {can(role, 'lead:create') && <button className="btn primary" onClick={() => setModal('lead')}>+ Add lead</button>}
+            <button className="btn" onClick={() => setPalette(true)} aria-keyshortcuts="Meta+K Control+K">{t('web.shell.searchCommand')}</button>
+            <button className="btn" onClick={() => void syncNow().catch(() => undefined)}>{t('web.shell.syncNow')}</button>
+            {can(role, 'task:create') && <button className="btn" onClick={() => setModal('task')}>{t('web.shell.newTask')}</button>}
+            {can(role, 'lead:create') && <button className="btn primary" onClick={() => setModal('lead')}>{t('web.shell.addLead')}</button>}
           </div>
         </header>
 
         <OfflineBanner />
-        <Suspense fallback={<div className="empty">Loading…</div>}>
+        <Suspense fallback={<div className="empty">{t('web.shell.loading')}</div>}>
           <Routes>
             {nav.map((r) => <Route key={r.path} path={r.path} element={<r.Component />} />)}
             <Route path="*" element={<Navigate to={nav[0]?.path ?? '/'} replace />} />
@@ -90,14 +93,15 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
         </Suspense>
       </main>
 
-      <nav className="tabbar" aria-label="Main">
-        {nav.slice(0, 4).map((r) => <NavLink key={r.path} to={r.path} end={r.path === '/'} onClick={() => setMoreOpen(false)}>{r.short}</NavLink>)}
-        {nav.length > 4 && <button className={moreOpen ? 'active' : ''} aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>More</button>}
+      <nav className="tabbar" aria-label={t('web.shell.mainNavigation')}>
+        {nav.slice(0, 4).map((r) => <NavLink key={r.path} to={r.path} end={r.path === '/'} onClick={() => setMoreOpen(false)}>{routeShort(r.path, t)}</NavLink>)}
+        {nav.length > 4 && <button className={moreOpen ? 'active' : ''} aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>{t('web.shell.more')}</button>}
       </nav>
-      {moreOpen && <div className="mobile-more" aria-label="More sections">
-        {nav.slice(4).map((r) => <NavLink key={r.path} to={r.path} onClick={() => setMoreOpen(false)}>{r.label}</NavLink>)}
-        <div className="theme-picker"><span>Appearance</span><ThemeSelector value={theme} onChange={setTheme} /></div>
-        <button className="btn" onClick={onLogout}>Sign out</button>
+      {moreOpen && <div className="mobile-more" aria-label={t('web.shell.moreSections')}>
+        {nav.slice(4).map((r) => <NavLink key={r.path} to={r.path} onClick={() => setMoreOpen(false)}>{routeLabel(r.path, t)}</NavLink>)}
+        <div className="theme-picker"><span>{t('web.shell.appearance')}</span><ThemeSelector value={theme} onChange={setTheme} /></div>
+        <LanguageSelector />
+        <button className="btn" onClick={onLogout}>{t('web.shell.signOut')}</button>
       </div>}
 
       {openLeadId && <LeadDrawer id={openLeadId} role={role} userId={session.user.id} onClose={() => openLead(null)} />}
@@ -107,3 +111,12 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
     </div>
   );
 }
+
+function routeLabel(path: string, t: ReturnType<typeof useLocale>['t']) {
+  const keys: Record<string, TranslationKey> = {
+    '/': 'web.home.todayNav', '/leads': 'web.home.leadsNav', '/pipeline': 'web.home.pipelineNav',
+    '/tasks': 'web.home.tasksNav', '/marketing': 'web.home.marketingNav',
+  };
+  return keys[path] ? t(keys[path]) : path;
+}
+function routeShort(path: string, t: ReturnType<typeof useLocale>['t']) { return routeLabel(path, t); }

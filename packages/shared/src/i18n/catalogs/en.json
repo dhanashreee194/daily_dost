@@ -6,6 +6,8 @@
     "loading": "Loading…",
     "retry": "Try again",
     "search": "Search",
+    "language": "Language",
+    "noDate": "No date",
     "welcome": "Welcome, {{name}}",
     "itemCount": {
       "one": "{{count}} item",

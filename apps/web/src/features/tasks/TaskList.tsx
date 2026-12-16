@@ -2,10 +2,11 @@ import type { Lead, Task } from '../../app/types';
 import { useSession } from '../../app/session-context';
 import { can } from '@simplecrm/shared';
 import { engine, useRows } from '../../sync/store';
-import { dateTime } from '../../ui/format';
+import { useLocale } from '../../app/locale-context';
 
 /** M5 · Task list. */
 export function TaskList() {
+  const { t, formatDateTime } = useLocale();
   const role = useSession().user.role;
   const canEdit = can(role, 'task:update');
   const tasks = useRows<Task>('tasks');
@@ -14,23 +15,23 @@ export function TaskList() {
 
   return (
     <section>
-      <h1>Tasks</h1>
-      <div className="sub">Simple list of what needs to get done.</div>
+      <h1>{t('web.tasks.title')}</h1>
+      <div className="sub">{t('web.tasks.intro')}</div>
       <div className="panel">
-        {sorted.map((t) => (
-          <div className="row" key={t.id}>
+        {sorted.map((task) => (
+          <div className="row" key={task.id}>
             <div className="person">
-              <input type="checkbox" disabled={!canEdit} checked={t.status === 'done'}
-                onChange={() => void engine!.mutate('tasks', t.id, { status: t.status === 'done' ? 'open' : 'done' })}
-                aria-label={`Complete ${t.title}`} />
+              <input type="checkbox" disabled={!canEdit} checked={task.status === 'done'}
+                onChange={() => void engine!.mutate('tasks', task.id, { status: task.status === 'done' ? 'open' : 'done' })}
+                aria-label={t('web.tasks.complete', { title: task.title })} />
               <div>
-                <b style={t.status === 'done' ? { textDecoration: 'line-through', color: 'var(--muted)' } : undefined}>{t.title}</b>
-                <small>{leads.find((l) => l.id === t.leadId)?.company ?? ''}</small>
+                <b style={task.status === 'done' ? { textDecoration: 'line-through', color: 'var(--muted)' } : undefined}>{task.title}</b>
+                <small>{leads.find((l) => l.id === task.leadId)?.company ?? ''}</small>
               </div>
             </div>
-            <span className="pill">{dateTime(t.dueAt)}</span>
+            <span className="pill">{task.dueAt ? formatDateTime(task.dueAt) : ''}</span>
           </div>))}
-        {!sorted.length && <div className="empty">No tasks.</div>}
+        {!sorted.length && <div className="empty">{t('web.tasks.noTasks')}</div>}
       </div>
     </section>
   );
