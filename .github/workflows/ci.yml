@@ -138,7 +138,7 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci
-      - run: npm run build -w @simplecrm/web
+      - run: npm run build -- --filter=@simplecrm/web...
       - name: Install Linux Tauri prerequisites
         if: runner.os == 'Linux'
         run: |
