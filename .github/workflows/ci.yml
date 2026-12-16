@@ -55,6 +55,8 @@ jobs:
       - run: npm ci
       - name: Module boundaries (B31)
         run: npm run lint
+      - name: Validate shared locale catalogs (A31)
+        run: npm run i18n:validate -w @simplecrm/shared
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
