@@ -11,6 +11,16 @@ fn window_state_flags() -> StateFlags {
     StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED
 }
 
+fn updater_is_configured(config: &tauri::Config) -> bool {
+    config
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|plugin| plugin.get("pubkey"))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|public_key| !public_key.trim().is_empty())
+}
+
 fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
     let Some(window) = app.get_webview_window("main") else {
         eprintln!("Could not focus the existing desktop window: main window was not found");
@@ -86,6 +96,17 @@ fn delete_refresh_token() -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
+        .setup(|app| {
+            // Development builds intentionally have no updater key. Release builds inject the
+            // maintainer's public key through a generated Tauri config overlay. Never register
+            // the updater without that key, which would make signature verification impossible.
+            if updater_is_configured(app.config()) {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+                app.handle().plugin(tauri_plugin_process::init())?;
+            }
+            Ok(())
+        })
         .plugin(
             tauri_plugin_single_instance::Builder::new()
                 .callback(|app, _args, _cwd| focus_main_window(app))
@@ -147,5 +168,12 @@ mod tests {
     #[test]
     fn empty_refresh_tokens_are_rejected() {
         assert!(set_refresh_token(String::new()).is_err());
+    }
+
+    #[test]
+    fn updater_is_disabled_without_a_release_public_key() {
+        let config: tauri::Config =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("valid Tauri config");
+        assert!(!updater_is_configured(&config));
     }
 }

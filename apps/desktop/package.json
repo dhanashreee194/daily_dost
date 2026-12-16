@@ -5,7 +5,8 @@
   "scripts": {
     "tauri": "tauri",
     "typecheck": "echo \"desktop: Rust shell, nothing to typecheck\"",
-    "build": "echo \"use: npm run desktop:build (needs Rust toolchain)\""
+    "build": "echo \"use: npm run desktop:build (needs Rust toolchain)\"",
+    "test": "node --test scripts/release-artifacts.test.mjs"
   },
   "devDependencies": { "@tauri-apps/cli": "^2.1.0" }
 }
