@@ -1,29 +1,30 @@
-/* B1 · Design tokens. The only place raw colours, spacing and type sizes are defined.
-   Every feature builds from these; a literal hex in a feature folder is a review comment.
-   Contrast: ink/bg 13.6:1, muted/bg 4.7:1, brand-ink/surface 5.3:1, danger-ink/surface 5.1:1 (WCAG 2.1 AA). */
 :root{
-  /* surfaces */
-  --bg:#f6f7f5; --surface:#fff; --surface-2:#f1f3f0; --overlay:rgba(20,28,25,.42);
-  /* text */
-  --ink:#1b2328; --muted:#5c6670; --on-brand:#fff;
-  /* lines */
-  --line:#dfe3dd; --line-strong:#c3cbc2;
-  /* brand + state. *-ink variants are the AA-safe text colour on a light surface. */
-  --brand:#2f6f5e; --brand-ink:#245a4b; --brand-soft:#e6f1ed;
-  --danger:#b8403f; --danger-ink:#a03433; --danger-soft:#fdeceb;
-  --warn:#9a6a00; --warn-soft:#fff6de;
-  --hot:#a9412a; --hot-soft:#fdeee9;
-  --ok:#2a7d5c;
-  /* radii, shadow, spacing scale */
-  --r-sm:8px; --r-md:11px; --r-lg:14px; --r-xl:18px; --r-pill:999px;
-  --shadow:0 8px 28px rgba(27,35,40,.07); --shadow-lg:0 20px 60px rgba(0,0,0,.2);
+  color-scheme:light;
+  --bg:#F4F0EB; --surface:#FFFFFF; --surface-2:#EEE5D4; --overlay:rgba(37,27,34,.48);
+  --ink:#251B22; --muted:#78716C; --on-brand:#FFFFFF;
+  --line:#E7E5E4; --line-strong:#d6cec7;
+  --brand:#562C4D; --brand-ink:#562C4D; --brand-soft:#f4e8ef;
+  --danger:#B91C1C; --danger-ink:#B91C1C; --danger-soft:#fce8e8;
+  --warn:#B45309; --warn-soft:#fff2df; --hot:#9f4b31; --hot-soft:#fbe8df; --ok:#15803D;
+  --peach:#F2B092;
+  --nav-bg:#562C4D; --nav-text:#f7edf3; --nav-active:rgba(242,176,146,.18); --nav-active-ink:#fff;
+  --r-sm:8px; --r-md:12px; --r-lg:16px; --r-xl:22px; --r-pill:999px;
+  --shadow:0 8px 28px rgba(37,27,34,.06); --shadow-lg:0 20px 60px rgba(0,0,0,.24);
   --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px;
-  /* type */
   --font:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-  --t-xs:12px; --t-sm:13px; --t-md:14px; --t-lg:16px; --t-xl:21px; --t-2xl:30px;
-  /* layout */
-  --sidebar-w:212px; --tabbar-h:60px; --focus:2px solid var(--brand-ink);
+  --display:Georgia,"Times New Roman",serif;
+  --t-xs:12px; --t-sm:14px; --t-md:15px; --t-lg:17px; --t-xl:22px; --t-2xl:32px;
+  --sidebar-w:244px; --tabbar-h:68px; --focus:2px solid var(--peach);
 }
-@media (prefers-reduced-motion: reduce){
-  *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#1c151b; --surface:#2a2029; --surface-2:#382b36; --overlay:rgba(8,5,8,.72);
+  --ink:#f7f0f4; --muted:#c0b2bc; --on-brand:#fff;
+  --line:#493a46; --line-strong:#665363;
+  --brand:#693f60; --brand-ink:#f0c4d9; --brand-soft:#463343;
+  --danger:#fca5a5; --danger-ink:#fecaca; --danger-soft:#512d35;
+  --warn:#fbbf75; --warn-soft:#4a352a; --hot:#f2b092; --hot-soft:#4a332c; --ok:#86d6a0;
+  --peach:#F2B092; --nav-bg:#211720; --nav-text:#f7edf3; --nav-active:#463343; --nav-active-ink:#f0c4d9;
+  --shadow:0 8px 28px rgba(0,0,0,.2); --shadow-lg:0 20px 60px rgba(0,0,0,.5);
 }
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}}

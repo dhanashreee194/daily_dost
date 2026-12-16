@@ -11,6 +11,7 @@ import { useOpenLead, useSearchQuery } from './navigation';
 import { ROUTES } from './routes';
 import { useSession } from './session-context';
 import { OfflineBanner } from './OfflineBanner';
+import { ThemeSelector } from './ThemeSelector';
 
 /**
  * B2 · App shell: role-aware nav, search, sync status, modals and the command palette.
@@ -24,6 +25,18 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
   const [openLeadId, openLead] = useOpenLead();
   const [modal, setModal] = useState<'lead' | 'task' | null>(null);
   const [palette, setPalette] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark' | 'system'>(() => {
+    try { const saved = localStorage.getItem('dailydost.theme'); return saved === 'dark' || saved === 'system' ? saved : 'light'; } catch { return 'light'; }
+  });
+
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => { document.documentElement.dataset.theme = theme === 'system' ? (media.matches ? 'dark' : 'light') : theme; };
+    apply(); media.addEventListener('change', apply);
+    try { localStorage.setItem('dailydost.theme', theme); } catch { /* storage may be disabled */ }
+    return () => media.removeEventListener('change', apply);
+  }, [theme]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -49,6 +62,7 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
           {nav.map((r) => <NavLink key={r.path} to={r.path} end={r.path === '/'}>{r.label}</NavLink>)}
         </nav>
         <div className="small">
+          <div className="theme-picker"><span>Appearance</span><ThemeSelector value={theme} onChange={setTheme} /></div>
           <div className="who">{session.user.name}<br />{role.replace('_', ' ')}</div>
           <button className="btn" style={{ width: '100%' }} onClick={onLogout}>Sign out</button>
         </div>
@@ -77,8 +91,14 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
       </main>
 
       <nav className="tabbar" aria-label="Main">
-        {nav.slice(0, 5).map((r) => <NavLink key={r.path} to={r.path} end={r.path === '/'}>{r.short}</NavLink>)}
+        {nav.slice(0, 4).map((r) => <NavLink key={r.path} to={r.path} end={r.path === '/'} onClick={() => setMoreOpen(false)}>{r.short}</NavLink>)}
+        {nav.length > 4 && <button className={moreOpen ? 'active' : ''} aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>More</button>}
       </nav>
+      {moreOpen && <div className="mobile-more" aria-label="More sections">
+        {nav.slice(4).map((r) => <NavLink key={r.path} to={r.path} onClick={() => setMoreOpen(false)}>{r.label}</NavLink>)}
+        <div className="theme-picker"><span>Appearance</span><ThemeSelector value={theme} onChange={setTheme} /></div>
+        <button className="btn" onClick={onLogout}>Sign out</button>
+      </div>}
 
       {openLeadId && <LeadDrawer id={openLeadId} role={role} userId={session.user.id} onClose={() => openLead(null)} />}
       {modal === 'lead' && <AddLead owner={session.user.id} onClose={() => setModal(null)} />}

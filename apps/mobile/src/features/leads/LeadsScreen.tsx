@@ -22,7 +22,7 @@ type Indexed = { lead: LeadRow; hay: string; score: number };
 const LeadItem = memo(function LeadItem({ item, onOpen }: { item: Indexed; onOpen: (id: string) => void }) {
   const l = item.lead;
   return (
-    <Pressable style={{ ...card, height: ROW_H, marginBottom: ROW_GAP, justifyContent: 'center' }} accessibilityRole="button"
+    <Pressable style={{ ...card(), height: ROW_H, marginBottom: ROW_GAP, justifyContent: 'center' }} accessibilityRole="button"
       accessibilityLabel={`Open ${l.name}`} onPress={() => onOpen(l.id)}>
       <Text numberOfLines={1} style={{ fontWeight: '700', color: t.ink }}>{l.name}</Text>
       <Text numberOfLines={1} style={{ color: t.muted, fontSize: t.text.sm }}>
@@ -32,10 +32,10 @@ const LeadItem = memo(function LeadItem({ item, onOpen }: { item: Indexed; onOpe
   );
 });
 
-const field = {
+const field = () => ({
   borderWidth: 1, borderColor: t.line, borderRadius: t.r.md, padding: t.s[3],
   backgroundColor: t.surface, color: t.ink, minHeight: 44,
-} as const;
+});
 
 /** M4d · Leads on mobile: search, capture, and the one lead a tap opens. */
 export function LeadsScreen({ sync, openLead, openLeadId }: ScreenProps) {
@@ -61,11 +61,11 @@ export function LeadsScreen({ sync, openLead, openLeadId }: ScreenProps) {
 
   return (
     <View style={{ flex: 1, padding: t.s[4] }}>
-      <Text style={h1}>Leads</Text>
-      <Text style={sub}>{all.length} in your list</Text>
+      <Text style={h1()}>Leads</Text>
+      <Text style={sub()}>{all.length} in your list</Text>
 
       <TextInput value={q} onChangeText={setQ} placeholder="Search name, company, phone or tag" accessibilityLabel="Search leads"
-        style={{ ...field, marginBottom: t.s[3] }} />
+        style={{ ...field(), marginBottom: t.s[3] }} />
 
       {can(role, 'lead:create') && (
         <Pressable accessibilityRole="button" onPress={() => setAdding(true)}
@@ -129,8 +129,8 @@ function LeadSheet({ lead, stages, lostStage, canEdit, onStage, onEdit, onClose 
       <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ minHeight: 44, justifyContent: 'center' }}>
         <Text style={{ color: t.brand, fontWeight: '700' }}>‹ Back</Text>
       </Pressable>
-      <Text style={h1}>{lead.name}</Text>
-      <Text style={sub}>{[lead.company, lead.interest].filter(Boolean).join(' · ') || 'No company yet'}</Text>
+      <Text style={h1()}>{lead.name}</Text>
+      <Text style={sub()}>{[lead.company, lead.interest].filter(Boolean).join(' · ') || 'No company yet'}</Text>
 
       <View style={{ flexDirection: 'row', gap: t.s[2], marginBottom: t.s[3] }}>
         {lead.phone ? action('Call', () => void Linking.openURL(`tel:${lead.phone}`), true) : null}
@@ -138,7 +138,7 @@ function LeadSheet({ lead, stages, lostStage, canEdit, onStage, onEdit, onClose 
         {canEdit ? action('Edit', onEdit) : null}
       </View>
 
-      <View style={card}>
+      <View style={card()}>
         <Row label="Phone" value={lead.phone} />
         <Row label="Email" value={lead.email} />
         <Row label="Source" value={lead.source} />
@@ -149,7 +149,7 @@ function LeadSheet({ lead, stages, lostStage, canEdit, onStage, onEdit, onClose 
         <Row label="WhatsApp" value={lead.waOptIn ? 'Agreed to be contacted' : null} />
       </View>
 
-      <View style={card}>
+      <View style={card()}>
         <Text style={{ fontWeight: '700', color: t.ink }}>Lead score {score.score}/100</Text>
         <Text style={{ color: t.muted, fontSize: t.text.sm }}>{score.reasons.join(' · ')}</Text>
       </View>
@@ -170,7 +170,7 @@ function LeadSheet({ lead, stages, lostStage, canEdit, onStage, onEdit, onClose 
         })}
       </View>
       {askWhy && (
-        <View style={{ ...card, marginTop: t.s[3] }} accessibilityRole="radiogroup" accessibilityLabel="Why was this lead lost?">
+        <View style={{ ...card(), marginTop: t.s[3] }} accessibilityRole="radiogroup" accessibilityLabel="Why was this lead lost?">
           <Text style={{ fontWeight: '700', color: t.ink, marginBottom: t.s[2] }}>Why was it lost?</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: t.s[2] }}>
             {LOST_REASONS.map((r) => (
@@ -185,7 +185,7 @@ function LeadSheet({ lead, stages, lostStage, canEdit, onStage, onEdit, onClose 
         </View>)}
       {!canEdit && <Text style={{ color: t.muted, fontSize: t.text.xs, marginTop: t.s[2] }}>You can see this lead but not change it.</Text>}
 
-      {lead.note ? <View style={{ ...card, marginTop: t.s[4] }}><Text style={{ color: t.ink }}>{lead.note}</Text></View> : null}
+      {lead.note ? <View style={{ ...card(), marginTop: t.s[4] }}><Text style={{ color: t.ink }}>{lead.note}</Text></View> : null}
     </ScrollView>
   );
 }

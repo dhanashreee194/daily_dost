@@ -3,8 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <script>try{const p=localStorage.getItem('dailydost.theme')||'light';const d=p==='dark'||(p==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light' }catch{document.documentElement.dataset.theme='light'}</script>
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' http://localhost:3000 https:; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'" />
-    <title>SimpleCRM</title>
+    <meta name="theme-color" content="#F4F0EB" />
+    <title>Daily Dost</title>
   </head>
   <body>
     <div id="root"></div>

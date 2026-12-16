@@ -23,13 +23,13 @@ export function TasksScreen({ sync, openLead }: ScreenProps) {
 
   return (
     <View style={{ flex: 1, padding: t.s[4] }}>
-      <Text style={h1}>Tasks</Text>
-      <Text style={sub}>{tasks.filter((x) => x.status === 'open').length} open</Text>
+      <Text style={h1()}>Tasks</Text>
+      <Text style={sub()}>{tasks.filter((x) => x.status === 'open').length} open</Text>
       <FlatList
         data={tasks}
         keyExtractor={(x) => x.id}
         renderItem={({ item: x }) => (
-          <View style={card}>
+          <View style={card()}>
             <Text style={{ fontWeight: '700', color: t.ink, textDecorationLine: x.status === 'done' ? 'line-through' : 'none' }}>{x.title}</Text>
             <Text style={{ color: x.status === 'open' ? t.muted : t.ok, fontSize: t.text.sm }}>{when(x.dueAt)} · {x.priority}</Text>
             <View style={{ flexDirection: 'row', gap: t.s[3], marginTop: t.s[2] }}>
