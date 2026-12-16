@@ -1,23 +1,17 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { createTranslator, resolveLocale, type Locale } from '@simplecrm/shared';
+import { type Locale } from '@simplecrm/shared';
 import {
   formatLocalizedCurrency,
   formatLocalizedDate,
   formatLocalizedNumber,
   initialWebLocale,
-  LanguageSelector,
-  LocaleProvider,
+  LanguageSelectorControl,
   persistWebLocale,
   resolveWebLocale,
   WEB_LOCALE_STORAGE_KEY,
-  useLocale,
 } from './locale-context';
-
-function Preview() {
-  const { t } = useLocale();
-  return <><LanguageSelector /><p>{t('web.login.signIn')}</p></>;
-}
+import { loadWebTranslator } from './web-translator';
 
 describe('web locale management', () => {
   it('chooses supported stored locales first and safely falls back', () => {
@@ -35,13 +29,9 @@ describe('web locale management', () => {
     expect(persistWebLocale('hi', { setItem: () => { throw new Error('blocked'); } })).toBe(false);
   });
 
-  it.each([
-    ['en', 'Sign in'], ['hi', 'साइन इन करें'], ['mr', 'साइन इन करा'],
-  ] as [Locale, string][])('renders the %s locale and accessible language selector', (locale, label) => {
-    const html = renderToStaticMarkup(<LocaleProvider initialLocale={locale}><Preview /></LocaleProvider>);
-    const accessibleLabel = locale === 'en' ? 'Language' : 'भाषा';
-    expect(html).toContain(label);
-    expect(html).toContain(`aria-label="${accessibleLabel}"`);
+  it('renders the English selector with an accessible name and all locale options', () => {
+    const html = renderToStaticMarkup(<LanguageSelectorControl locale="en" label="Language" onChange={() => undefined} />);
+    expect(html).toContain('aria-label="Language"');
     expect(html).toContain('<option value="en"');
     expect(html).toContain('>English</option>');
     expect(html).toContain('<option value="hi"');
@@ -50,8 +40,17 @@ describe('web locale management', () => {
     expect(html).toContain('>मराठी</option>');
   });
 
-  it('uses shared interpolation, plural rules, and an explicit missing-key fallback', () => {
-    const hi = createTranslator('hi-IN');
+  it('loads shared web translators for English, Hindi, and Marathi on demand', async () => {
+    const expected: Record<Locale, string> = { en: 'Sign in', hi: 'साइन इन करें', mr: 'साइन इन करा' };
+    for (const locale of ['en', 'hi', 'mr'] as const) {
+      const translator = await loadWebTranslator(locale);
+      expect(translator.locale).toBe(locale);
+      expect(translator.t('web.login.signIn')).toBe(expected[locale]);
+    }
+  });
+
+  it('uses shared interpolation, plural rules, and an explicit missing-key fallback', async () => {
+    const hi = await loadWebTranslator('hi-IN');
     expect(hi.t('web.home.score', { score: 12 })).toContain('12');
     expect(hi.tPlural('web.leadList.leadCount', 0)).toContain('0');
     expect(hi.tPlural('web.leadList.leadCount', 1)).toContain('1');

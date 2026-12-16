@@ -1,9 +1,7 @@
 import en from './catalogs/en.json';
 import hi from './catalogs/hi.json';
 import mr from './catalogs/mr.json';
-import webEn from './catalogs/web/en.json';
-import webHi from './catalogs/web/hi.json';
-import webMr from './catalogs/web/mr.json';
+import type webEn from './catalogs/web/en.json';
 
 export const LOCALES = ['en', 'hi', 'mr'] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -17,12 +15,8 @@ function deepFreeze<T>(value: T): DeepReadonly<T> {
   return value as DeepReadonly<T>;
 }
 
-const catalogs = deepFreeze({
-  en: { ...en, web: webEn },
-  hi: { ...hi, web: webHi },
-  mr: { ...mr, web: webMr },
-});
-type EnglishCatalog = typeof catalogs.en;
+const catalogs = deepFreeze({ en, hi, mr });
+type EnglishCatalog = typeof en & { web: typeof webEn };
 type Join<Left extends string, Right extends string> = `${Left}.${Right}`;
 type StringKeys<T> = {
   [Key in keyof T & string]: T[Key] extends string
@@ -44,6 +38,7 @@ type PluralKeys<T> = {
 export type TranslationKey = StringKeys<EnglishCatalog>;
 export type PluralTranslationKey = PluralKeys<EnglishCatalog>;
 export type InterpolationParams = Readonly<Record<string, string | number>>;
+export type TranslatorCatalogs = Readonly<Partial<Record<Locale, unknown>>>;
 
 const pathValue = (catalog: unknown, key: string): unknown => {
   let value: unknown = catalog;
@@ -58,7 +53,7 @@ export function getTranslationMessage(
   locale: Locale,
   fallbackLocale: Locale,
   key: string,
-  source: Readonly<Record<Locale, unknown>> = catalogs,
+  source: TranslatorCatalogs = catalogs,
 ): unknown {
   const localized = pathValue(source[locale], key);
   return typeof localized === 'string' || (localized && typeof localized === 'object')
@@ -79,17 +74,20 @@ export function resolveLocale(locale: string | null | undefined, fallback: Local
 export interface TranslatorOptions {
   /** Locale used when a selected catalog entry is absent. Defaults to English. */
   fallbackLocale?: Locale;
+  /** Optional preloaded catalogs; web callers can load only the selected locale chunk. */
+  catalogs?: TranslatorCatalogs;
 }
 
 /** Create a small framework-independent translator for one active locale. */
 export function createTranslator(localeName: string | null | undefined, options: TranslatorOptions = {}) {
   const locale = resolveLocale(localeName, options.fallbackLocale ?? 'en');
   const fallbackLocale = options.fallbackLocale ?? 'en';
+  const source = options.catalogs ?? catalogs;
   const intlLocale = locale === 'en' ? 'en' : `${locale}-IN`;
 
   const t = (key: TranslationKey, params: InterpolationParams = {}): string => {
-    const found = getTranslationMessage(locale, fallbackLocale, key);
-    const message = typeof found === 'string' ? found : pathValue(catalogs[fallbackLocale], key);
+    const found = getTranslationMessage(locale, fallbackLocale, key, source);
+    const message = typeof found === 'string' ? found : pathValue(source[fallbackLocale], key);
     return typeof message === 'string' ? interpolate(message, params) : key;
   };
 
@@ -99,8 +97,8 @@ export function createTranslator(localeName: string | null | undefined, options:
     params: InterpolationParams = {},
   ): string => {
     const category = new Intl.PluralRules(intlLocale).select(count);
-    const localized = getTranslationMessage(locale, fallbackLocale, key);
-    const fallback = pathValue(catalogs[fallbackLocale], key);
+    const localized = getTranslationMessage(locale, fallbackLocale, key, source);
+    const fallback = pathValue(source[fallbackLocale], key);
     const localizedForms = localized && typeof localized === 'object' ? localized as Record<string, unknown> : undefined;
     const fallbackForms = fallback && typeof fallback === 'object' ? fallback as Record<string, unknown> : undefined;
     const message = localizedForms?.[category] ?? localizedForms?.other ?? fallbackForms?.[category] ?? fallbackForms?.other;

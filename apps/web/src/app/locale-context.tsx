@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { createTranslator, LOCALES, resolveLocale, type Locale, type TranslationKey, type PluralTranslationKey, type InterpolationParams } from '@simplecrm/shared';
+import { LOCALES, resolveLocale, type Locale, type TranslationKey, type PluralTranslationKey, type InterpolationParams } from '@simplecrm/shared';
+import { loadWebTranslator } from './web-translator';
 
 export const WEB_LOCALE_STORAGE_KEY = 'dailydost.locale';
 const localeTag = (locale: Locale) => locale === 'en' ? 'en-IN' : `${locale}-IN`;
@@ -52,13 +53,23 @@ const LocaleContext = createContext<LocaleContextValue | null>(null);
 
 export function LocaleProvider({ children, initialLocale }: { children: ReactNode; initialLocale?: Locale }) {
   const [locale, setLocale] = useState<Locale>(initialLocale ?? readBrowserLocale);
-  const translator = useMemo(() => createTranslator(locale), [locale]);
+  const [loadedTranslator, setLoadedTranslator] = useState<Awaited<ReturnType<typeof loadWebTranslator>> | null>(null);
+  const translator = loadedTranslator?.locale === locale ? loadedTranslator : null;
+
+  useEffect(() => {
+    let active = true;
+    setLoadedTranslator(null);
+    void loadWebTranslator(locale)
+      .then((loaded) => { if (active) setLoadedTranslator(loaded); })
+      .catch(() => { if (active) setLocale('en'); });
+    return () => { active = false; };
+  }, [locale]);
 
   useEffect(() => {
     try { persistWebLocale(locale, window.localStorage); } catch { /* storage may be disabled */ }
   }, [locale]);
 
-  const value = useMemo<LocaleContextValue>(() => ({
+  const value = useMemo<LocaleContextValue | null>(() => translator ? ({
     locale,
     setLocale,
     t: translator.t,
@@ -67,9 +78,9 @@ export function LocaleProvider({ children, initialLocale }: { children: ReactNod
     formatCurrency: (number, currency = 'INR', options = {}) => formatLocalizedCurrency(locale, number, currency, options),
     formatDate: (date, options) => formatLocalizedDate(locale, date, options),
     formatDateTime: (date) => formatLocalizedDate(locale, date, { dateStyle: 'medium', timeStyle: 'short' }),
-  }), [locale, translator]);
+  }) : null, [locale, translator]);
 
-  return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
+  return value ? <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider> : <div aria-busy="true" />;
 }
 
 export function useLocale() {
@@ -80,10 +91,14 @@ export function useLocale() {
 
 export function LanguageSelector() {
   const { locale, setLocale, t } = useLocale();
+  return <LanguageSelectorControl locale={locale} label={t('common.language')} onChange={setLocale} />;
+}
+
+export function LanguageSelectorControl({ locale, label, onChange }: { locale: Locale; label: string; onChange: (locale: Locale) => void }) {
   return (
     <label className="language-picker">
-      <span className="sr-only">{t('common.language')}</span>
-      <select aria-label={t('common.language')} value={locale} onChange={(event) => setLocale(resolveLocale(event.target.value))}>
+      <span className="sr-only">{label}</span>
+      <select aria-label={label} value={locale} onChange={(event) => onChange(resolveLocale(event.target.value))}>
         <option value="en">English</option>
         <option value="hi">हिन्दी</option>
         <option value="mr">मराठी</option>
