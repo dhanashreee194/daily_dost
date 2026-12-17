@@ -1,0 +1,254 @@
+name: Desktop signed release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable version tag to release (for example v1.2.3)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    environment: desktop-release
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - name: Validate release configuration
+        id: release
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ vars.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ vars.APPLE_API_ISSUER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then TAG="$INPUT_TAG"; else TAG="$REF_NAME"; fi
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Release tag must be stable vMAJOR.MINOR.PATCH (received: $TAG)" >&2
+            exit 1
+          fi
+          missing=()
+          for name in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY_P8; do
+            if [[ -z "${!name}" ]]; then missing+=("secret:$name"); fi
+          done
+          for name in TAURI_UPDATER_PUBLIC_KEY APPLE_SIGNING_IDENTITY APPLE_API_KEY APPLE_API_ISSUER; do
+            if [[ -z "${!name}" ]]; then missing+=("variable:$name"); fi
+          done
+          if (( ${#missing[@]} )); then
+            printf 'Missing required release configuration: %s\n' "${missing[*]}" >&2
+            exit 1
+          fi
+          if [[ "$TAURI_UPDATER_PUBLIC_KEY" != 'untrusted comment: minisign public key:'* ]]; then
+            echo 'TAURI_UPDATER_PUBLIC_KEY must contain the Tauri minisign public key file contents.' >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: preflight
+    runs-on: windows-latest
+    environment: desktop-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Install dependencies
+        run: npm ci
+      - name: Import code-signing certificate
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        shell: pwsh
+        run: |
+          $bytes = [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE)
+          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(
+            $bytes, $env:WINDOWS_CERTIFICATE_PASSWORD,
+            [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::PersistKeySet -bor
+            [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable
+          )
+          $store = New-Object System.Security.Cryptography.X509Certificates.X509Store('My', 'CurrentUser')
+          $store.Open('ReadWrite')
+          $store.Add($cert)
+          $store.Close()
+          "WINDOWS_CERTIFICATE_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
+      - name: Build and sign Windows installers
+        env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VITE_DESKTOP_UPDATER_ENABLED: 'true'
+        shell: pwsh
+        working-directory: apps/desktop
+        run: |
+          node scripts/write-release-config.mjs windows src-tauri/tauri.release.conf.json
+          npx tauri build --config src-tauri/tauri.release.conf.json --target x86_64-pc-windows-msvc --bundles nsis,msi
+          $bundles = Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle -Recurse -Include *.exe,*.msi
+          if (-not $bundles) { throw 'No Windows installer bundles were produced.' }
+          foreach ($bundle in $bundles) {
+            $signature = Get-AuthenticodeSignature $bundle.FullName
+            if ($signature.Status -ne 'Valid') { throw "Invalid Authenticode signature on $($bundle.Name): $($signature.Status)" }
+          }
+          node scripts/stage-release-artifacts.mjs windows x86_64 $env:RELEASE_VERSION src-tauri/target/x86_64-pc-windows-msvc/release/bundle release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    needs: preflight
+    runs-on: macos-latest
+    environment: desktop-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Install dependencies
+        run: npm ci
+      - name: Import Developer ID certificate and notarization key
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY: ${{ vars.APPLE_API_KEY }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="$RUNNER_TEMP/daily-dost-release.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          CERT_PATH="$RUNNER_TEMP/developer-id.p12"
+          API_KEY_PATH="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY}.p8"
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$CERT_PATH"
+          printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$API_KEY_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          if ! security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -F "$APPLE_SIGNING_IDENTITY" >/dev/null; then
+            echo 'Imported certificate does not match APPLE_SIGNING_IDENTITY.' >&2
+            exit 1
+          fi
+          echo "APPLE_API_KEY_PATH=$API_KEY_PATH" >> "$GITHUB_ENV"
+          echo "APPLE_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+      - name: Build, sign, notarize and stage macOS installers
+        env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ vars.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ vars.APPLE_API_ISSUER }}
+          VITE_DESKTOP_UPDATER_ENABLED: 'true'
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          node scripts/write-release-config.mjs macos src-tauri/tauri.release.conf.json
+          mkdir -p release-assets
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            npx tauri build --config src-tauri/tauri.release.conf.json --target "$target" --bundles app,dmg
+            bundle="src-tauri/target/$target/release/bundle"
+            app="$(find "$bundle" -name '*.app' -type d -print -quit)"
+            dmg="$(find "$bundle" -name '*.dmg' -type f -print -quit)"
+            test -n "$app" && test -n "$dmg"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            spctl --assess --type execute --verbose "$app"
+            xcrun stapler validate "$dmg"
+            node scripts/stage-release-artifacts.mjs darwin "${target%%-*}" "$RELEASE_VERSION" "$bundle" release-assets
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [preflight, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: release-assets
+          merge-multiple: true
+      - name: Generate signed updater manifest
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node apps/desktop/scripts/build-updater-manifest.mjs "$RELEASE_TAG" "$GITHUB_REPOSITORY" release-assets latest.json
+      - name: Create or update draft release and upload complete assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          latest_tag="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName // empty')"
+          if [[ -n "$latest_tag" ]]; then
+            newest="$(printf '%s\n' "$latest_tag" "$RELEASE_TAG" | sort -V | tail -n 1)"
+            if [[ "$newest" != "$RELEASE_TAG" ]]; then
+              echo "Refusing to publish $RELEASE_TAG because $latest_tag is already the latest release." >&2
+              exit 1
+            fi
+          fi
+          is_draft="$(gh release view "$RELEASE_TAG" --json isDraft -q .isDraft 2>/dev/null || true)"
+          if [[ "$is_draft" == "true" ]]; then
+            gh release upload "$RELEASE_TAG" release-assets/* latest.json --clobber
+          elif [[ "$is_draft" == "false" ]]; then
+            echo "A published release for $RELEASE_TAG already exists; refusing to replace it." >&2
+            exit 1
+          else
+            gh release create "$RELEASE_TAG" release-assets/* latest.json --draft --title "Daily Dost $RELEASE_TAG" --notes "Signed desktop release $RELEASE_TAG"
+          fi
+          gh release edit "$RELEASE_TAG" --draft=false --latest

@@ -12,6 +12,7 @@ import { ROUTES } from './routes';
 import { useSession } from './session-context';
 import { OfflineBanner } from './OfflineBanner';
 import { ThemeSelector } from './ThemeSelector';
+import { DesktopUpdater } from './DesktopUpdater';
 
 /**
  * B2 · App shell: role-aware nav, search, sync status, modals and the command palette.
@@ -62,6 +63,7 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
           {nav.map((r) => <NavLink key={r.path} to={r.path} end={r.path === '/'}>{r.label}</NavLink>)}
         </nav>
         <div className="small">
+          <DesktopUpdater />
           <div className="theme-picker"><span>Appearance</span><ThemeSelector value={theme} onChange={setTheme} /></div>
           <div className="who">{session.user.name}<br />{role.replace('_', ' ')}</div>
           <button className="btn" style={{ width: '100%' }} onClick={onLogout}>Sign out</button>

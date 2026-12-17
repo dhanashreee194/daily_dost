@@ -20,6 +20,12 @@
       "desktop": {
         "schemes": ["simplecrm"]
       }
+    },
+    "updater": {
+      "endpoints": [
+        "https://github.com/dhanashreee194/daily_dost/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true
     }
   },
   "bundle": {
