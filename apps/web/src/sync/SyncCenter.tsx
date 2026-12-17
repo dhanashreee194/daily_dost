@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { SyncStatus } from '@simplecrm/sync';
 import { dismissRejected, retryRejected, useRejections, useSyncState } from './store';
 import { ConflictInbox } from './ConflictInbox';
+import { useLocale } from '../app/locale-context';
 
 const STATUS_LABEL: Record<SyncStatus, string> = {
   idle: 'Up to date',
@@ -30,6 +31,7 @@ function reasonText(reason: string): string {
 }
 
 export function SyncCenter() {
+  const { t, tPlural, formatDateTime } = useLocale();
   const sync = useSyncState();
   const records = useRejections();
   const [workingId, setWorkingId] = useState<string | null>(null);
@@ -43,7 +45,7 @@ export function SyncCenter() {
     try {
       await action();
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Unable to update the rejected change');
+      setActionError(t('web.sync.actionError'));
     } finally {
       setWorkingId(null);
     }
@@ -51,16 +53,16 @@ export function SyncCenter() {
 
   return (
     <div className="sync-center">
-      <span className="syncbar" title={`${sync.pending} change(s) waiting to sync`}>
+      <span className="syncbar" title={tPlural('web.sync.pendingTitle', sync.pending)}>
         <span className={`dot ${sync.status}`} />
-        <span role="status" aria-live="polite" aria-atomic="true">{syncStatusLabel(sync.status)}</span>
-        {sync.pending > 0 && ` · ${sync.pending} pending`}
+        <span role="status" aria-live="polite" aria-atomic="true">{t(({ idle: 'web.sync.upToDate', syncing: 'web.sync.syncing', offline: 'web.sync.offline', error: 'web.sync.problem', upgrade: 'web.sync.updateRequired', wiped: 'web.sync.localDataCleared' } as const)[sync.status])}</span>
+        {sync.pending > 0 && ` · ${t('web.sync.pending', { count: sync.pending })}`}
       </span>
 
       {sync.status === 'upgrade' && (
         <p className="note" role="alert">
-          {sync.upgradeMessage || 'This app needs an update before it can sync.'}
-          {' '}Your pending changes remain saved on this device.
+          {t('web.sync.upgrade')}
+          {' '}{t('web.sync.pendingSaved')}
         </p>
       )}
       {sync.progress?.phase === 'initial'
@@ -68,27 +70,27 @@ export function SyncCenter() {
         && sync.progress.state !== 'wiped' && (
         <p className="sync-progress" role="status" aria-live="polite">
           {sync.progress.state === 'interrupted'
-            ? `Initial sync interrupted after ${sync.progress.rowsProcessed} changes at cursor ${sync.progress.cursor}.`
-            : `Initial sync: ${sync.progress.rowsProcessed} changes across ${sync.progress.pagesProcessed} pages; cursor ${sync.progress.cursor}${sync.progress.resumed ? ' · resumed' : ''}${sync.progress.hasMore ? ' · more pages are being loaded' : ''}.`}
+            ? t('web.sync.initialInterrupted', { rows: sync.progress.rowsProcessed, cursor: sync.progress.cursor })
+            : t('web.sync.initialProgress', { rows: sync.progress.rowsProcessed, pages: sync.progress.pagesProcessed, cursor: sync.progress.cursor }) + (sync.progress.resumed ? ` · ${t('web.sync.resumed')}` : '') + (sync.progress.hasMore ? ` · ${t('web.sync.morePages')}` : '')}
         </p>
       )}
-      {sync.rejectionRecoveryError && <p className="err" role="alert">{sync.rejectionRecoveryError}</p>}
+      {sync.rejectionRecoveryError && <p className="err" role="alert">{t('web.sync.recoveryError', { message: sync.rejectionRecoveryError })}</p>}
 
       <details className="sync-section" open={active.length > 0}>
-        <summary>Rejected changes ({active.length})</summary>
+        <summary>{tPlural('web.sync.rejectedTitle', active.length)}</summary>
         {actionError && <p className="err" role="alert">{actionError}</p>}
-        {active.length === 0 ? <p>No rejected changes need attention.</p> : (
+        {active.length === 0 ? <p>{t('web.sync.noRejected')}</p> : (
           <ul className="sync-list">
             {active.map((record) => {
               const fields = Object.keys(record.mutation.patch ?? {});
               return (
                 <li key={record.id}>
-                  <p><strong>{record.mutation.entity}</strong>: {reasonText(record.reason)}</p>
+                  <p><strong>{record.mutation.entity}</strong>: {t(reasonTranslationKey(record.reason))}</p>
                   <p className="sync-muted">
-                    {record.mutation.op === 'delete' ? 'Delete' : `Fields: ${fields.join(', ') || 'change'}`}
-                    {' · '}Saved {new Date(record.createdAt).toLocaleString()}
-                    {record.status === 'uncertain' && ' · Retry outcome unknown; review the record before retrying.'}
-                    {record.status === 'retrying' && ' · Retry is being queued.'}
+                    {record.mutation.op === 'delete' ? t('web.sync.delete') : t('web.sync.changeFields', { fields: fields.join(', ') || 'change' })}
+                    {' · '}{t('web.sync.savedAt', { date: formatDateTime(record.createdAt) })}
+                    {record.status === 'uncertain' && ` · ${t('web.sync.uncertain')}`}
+                    {record.status === 'retrying' && ` · ${t('web.sync.retryQueued')}`}
                   </p>
                   <div className="actions">
                     <button
@@ -97,7 +99,7 @@ export function SyncCenter() {
                       disabled={record.status === 'retrying' || workingId === record.id}
                       onClick={() => void runAction(record.id, () => retryRejected(record.id))}
                     >
-                      {record.status === 'retrying' || workingId === record.id ? 'Retrying…' : 'Retry saved change'}
+                      {record.status === 'retrying' || workingId === record.id ? t('web.sync.retrying') : t('web.sync.retrySaved')}
                     </button>
                     <button
                       className="btn"
@@ -105,7 +107,7 @@ export function SyncCenter() {
                       disabled={record.status === 'retrying' || workingId === record.id}
                       onClick={() => void runAction(record.id, () => dismissRejected(record.id))}
                     >
-                      Dismiss
+                      {t('web.sync.dismiss')}
                     </button>
                   </div>
                 </li>
@@ -115,7 +117,7 @@ export function SyncCenter() {
         )}
         {history.length > 0 && (
           <details>
-            <summary>Rejection history ({history.length})</summary>
+            <summary>{tPlural('web.sync.historyTitle', history.length)}</summary>
             <ul className="sync-list">
               {history.map((record) => (
                 <li key={record.id}>
@@ -129,9 +131,17 @@ export function SyncCenter() {
       </details>
 
       <details className="sync-section">
-        <summary>Conflict history</summary>
+        <summary>{t('web.sync.conflictHistory')}</summary>
         <ConflictInbox />
       </details>
     </div>
   );
+}
+
+function reasonTranslationKey(reason: string) {
+  const keys = {
+    forbidden: 'web.sync.reasonForbidden', invalid: 'web.sync.reasonInvalid', clock: 'web.sync.reasonClock',
+    unknown_entity: 'web.sync.reasonEntity', scope: 'web.sync.reasonScope', offline_expired: 'web.sync.reasonExpired',
+  } as const;
+  return keys[reason as keyof typeof keys] ?? 'web.sync.reasonUnknown';
 }

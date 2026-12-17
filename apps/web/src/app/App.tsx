@@ -16,12 +16,14 @@ import { isTauriRuntime } from './tauri-runtime';
 import { SessionProvider } from './session-context';
 import { SettingsProvider } from './settings-context';
 import { Shell } from './Shell';
+import { useLocale } from './locale-context';
 
 /**
  * Session gate. Everything below it can assume a session, which is why features call
  * useSession() instead of taking it as a prop.
  */
 export function App() {
+  const { t } = useLocale();
   const desktop = isTauriRuntime();
   const [initializing, setInitializing] = useState(desktop);
   const [session, setSession] = useState<Session | null>(() => desktop ? null : loadSession());
@@ -82,18 +84,18 @@ export function App() {
     return () => window.removeEventListener(SESSION_EVENT, onChange);
   }, []);
 
-  if (initializing) return <div role="status">Starting secure session…</div>;
+  if (initializing) return <div role="status">{t('web.login.startingSecureSession')}</div>;
 
   if (!session) {
     return <>
-      {authStorageError && <div className="err" role="alert">{authStorageError}</div>}
-      <Login notice={ended ? 'Your session ended. Sign in again — changes saved on this computer are kept and will sync.' : undefined}
+      {authStorageError && <div className="err" role="alert">{t('web.login.storageError')}</div>}
+      <Login notice={ended ? t('web.login.sessionEnded') : undefined}
         onDone={(s) => { setEnded(false); setSession(s); }} />
     </>;
   }
   return (
     <>
-      {authStorageError && <div className="err" role="alert">{authStorageError}</div>}
+      {authStorageError && <div className="err" role="alert">{t('web.login.storageError')}</div>}
       <SessionProvider value={session}>
         <SettingsProvider>
           <HashRouter>

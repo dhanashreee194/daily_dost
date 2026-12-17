@@ -137,6 +137,7 @@ input,select,textarea{font-size:16px}
 .tabbar a.active,.tabbar button.active{color:var(--brand-ink);font-weight:700}
 .theme-picker{display:grid;gap:6px;font-size:var(--t-xs);color:var(--muted);padding:8px 4px}
 .theme-picker select{min-height:44px;border:1px solid var(--line-strong);border-radius:var(--r-md);background:var(--surface);padding:8px;color:var(--ink)}
+.language-picker select{min-height:44px;max-width:100%;border:1px solid var(--line-strong);border-radius:var(--r-md);background:var(--surface);padding:8px;color:var(--ink)}
 h1,h2{font-family:var(--display);font-weight:600;color:var(--ink)}
 h1{line-height:1.12;letter-spacing:-.3px}
 .panel,.stat{box-shadow:var(--shadow)}

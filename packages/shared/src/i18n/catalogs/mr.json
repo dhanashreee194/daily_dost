@@ -6,6 +6,8 @@
     "loading": "लोड होत आहे…",
     "retry": "पुन्हा प्रयत्न करा",
     "search": "शोधा",
+    "language": "भाषा",
+    "noDate": "तारीख नाही",
     "welcome": "स्वागत आहे, {{name}}",
     "itemCount": {
       "one": "{{count}} वस्तू",

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { engine, useSyncState } from '../sync/store';
-import { humanLeft, loadSession, offlineState, SESSION_EVENT, type OfflineState } from './session';
+import { loadSession, offlineState, SESSION_EVENT, type OfflineState } from './session';
+import { formatLocalizedDuration, useLocale } from './locale-context';
 
 /** B3 · The offline window, re-read every minute and whenever the session changes. */
 export function useOfflineState(): OfflineState {
@@ -19,6 +20,7 @@ export function useOfflineState(): OfflineState {
  * out, why nothing new can be saved and what to do. Silent while online and inside the window.
  */
 export function OfflineBanner() {
+  const { t, tPlural, formatNumber, locale } = useLocale();
   const st = useOfflineState();
   const sync = useSyncState();
   const [trying, setTrying] = useState(false);
@@ -26,22 +28,21 @@ export function OfflineBanner() {
   if (st.expired) {
     return (
       <div className="note warn" role="alert">
-        <strong>Connect to the internet to keep working.</strong>{' '}
-        This computer has been offline for more than {st.days} days, the limit your workspace sets, so new changes
-        can't be saved right now. {sync.pending > 0 ? `Your ${sync.pending} unsynced change${sync.pending === 1 ? ' is' : 's are'} kept and will sync. ` : ''}
-        Once you're online this clears by itself, or{' '}
+        <strong>{t('web.offline.expiredTitle')}</strong>{' '}
+        {t('web.offline.expiredBody', { days: formatNumber(st.days) })} {sync.pending > 0 ? `${tPlural('web.offline.unsynced', sync.pending)} ` : ''}
+        {t('web.offline.clears')}{' '}
         <button className="btn" disabled={trying} onClick={async () => {
           setTrying(true);
           await engine?.sync().catch(() => undefined);
           setTrying(false);
-        }}>{trying ? 'Trying…' : 'try now'}</button>
+        }}>{trying ? t('web.offline.trying') : t('web.offline.tryNow')}</button>
       </div>
     );
   }
   if (st.warn && sync.status !== 'idle' && sync.status !== 'syncing') {
     return (
       <div className="note" role="status">
-        You're offline. Connect within {humanLeft(st.msLeft)}, or this computer will stop saving new changes until you do.
+        {t('web.offline.warning', { time: formatLocalizedDuration(locale, st.msLeft) })}
       </div>
     );
   }

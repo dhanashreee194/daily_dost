@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchConflicts, formatConflictValue, type ConflictRecord } from './conflicts';
+import { useLocale } from '../app/locale-context';
 
 export function ConflictInbox() {
+  const { t, formatDateTime } = useLocale();
   const [items, setItems] = useState<ConflictRecord[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -19,29 +21,28 @@ export function ConflictInbox() {
       setCursor(page.nextCursor);
       setHasMore(page.hasMore);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to load conflict history');
+      setError(t('web.conflict.loadError'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => { void load(); }, [load]);
 
   return (
     <section aria-labelledby="conflict-heading">
-      <h3 id="conflict-heading">Conflict history</h3>
-      {loading && <p role="status">Loading conflict history…</p>}
+      <h3 id="conflict-heading">{t('web.conflict.title')}</h3>
+      {loading && <p role="status">{t('web.conflict.loading')}</p>}
       {error && <p className="err" role="alert">{error}</p>}
-      {!loading && !error && items.length === 0 && <p>No recorded conflicts.</p>}
+      {!loading && !error && items.length === 0 && <p>{t('web.conflict.empty')}</p>}
       <ul className="sync-list">
         {items.map((item) => (
           <li key={item.id}>
             <p>
-              <strong>{item.entity}.{item.field}</strong> had a concurrent edit at{' '}
-              <time dateTime={item.timestamp}>{new Date(item.timestamp).toLocaleString()}</time>.
+              {t('web.conflict.concurrent', { entity: item.entity, field: item.field, date: formatDateTime(item.timestamp) })}
             </p>
             <details>
-              <summary>View overwritten value</summary>
+              <summary>{t('web.conflict.viewValue')}</summary>
               <pre>{formatConflictValue(item.losingValue)}</pre>
             </details>
           </li>
@@ -49,12 +50,12 @@ export function ConflictInbox() {
       </ul>
       {hasMore && cursor && (
         <button className="btn" type="button" disabled={loading} onClick={() => void load(cursor, true)}>
-          Load more conflicts
+          {t('web.conflict.loadMore')}
         </button>
       )}
       {error && (
         <button className="btn" type="button" disabled={loading} onClick={() => void load()}>
-          Retry loading conflicts
+          {t('web.conflict.retry')}
         </button>
       )}
     </section>

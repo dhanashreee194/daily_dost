@@ -14,4 +14,4 @@ export * from './won-lost';
 export * from './lead-form';
 export * from './next-action';
 export { LOCALES, createTranslator, resolveLocale, localeCatalogs } from './i18n';
-export type { Locale, TranslationKey, PluralTranslationKey, InterpolationParams, TranslatorOptions } from './i18n';
+export type { Locale, TranslationKey, PluralTranslationKey, InterpolationParams, TranslatorOptions, TranslatorCatalogs } from './i18n';
