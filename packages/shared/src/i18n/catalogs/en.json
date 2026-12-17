@@ -1,0 +1,41 @@
+{
+  "common": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "close": "Close",
+    "loading": "Loading…",
+    "retry": "Try again",
+    "search": "Search",
+    "welcome": "Welcome, {{name}}",
+    "itemCount": {
+      "one": "{{count}} item",
+      "other": "{{count}} items"
+    }
+  },
+  "auth": {
+    "signIn": "Sign in",
+    "signOut": "Sign out",
+    "email": "Email address",
+    "password": "Password",
+    "workspace": "Workspace"
+  },
+  "pipeline": {
+    "title": "Pipeline",
+    "empty": "No leads in this stage",
+    "leadCount": {
+      "one": "{{count}} lead",
+      "other": "{{count}} leads"
+    }
+  },
+  "tasks": {
+    "title": "Tasks",
+    "remaining": {
+      "one": "{{count}} task remaining",
+      "other": "{{count}} tasks remaining"
+    }
+  },
+  "errors": {
+    "network": "Could not connect. Check your connection and try again.",
+    "generic": "Something went wrong. Please try again."
+  }
+}
