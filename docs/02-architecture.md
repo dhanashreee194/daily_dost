@@ -6,7 +6,7 @@
 |---|---|---|
 | Language | **TypeScript everywhere** | One team, shared domain/RBAC/sync code across web, desktop, mobile, API |
 | Monorepo | npm workspaces + Turborepo | Free, simple, cached builds |
-| Web | React 18 + Vite + PWA | Static hosting is ~free (Cloudflare Pages) |
+| Web | React 18 + Vite + PWA | Static assets are served by Caddy in the VPS Docker Compose deployment |
 | **Desktop (Win/Mac)** | **Tauri 2** wrapping the same web build | ~10 MB installers vs ~150 MB Electron, low RAM, uses OS WebView, built-in signed auto-updater. Zero extra UI code |
 | **Mobile** | **Expo (React Native)** | One codebase iOS+Android, OTA JS updates, team already has Expo experience |
 | Local DB | Web/Desktop: **IndexedDB (Dexie)**; Mobile: **SQLite** (`expo-sqlite`, SQLCipher in prod) | Same `StorageAdapter` interface, so sync/domain code is identical. Desktop can move to SQLite later without touching features |
@@ -17,7 +17,7 @@
 | WhatsApp | **Meta WhatsApp Cloud API** (direct) | No BSP markup; pay Meta per message only |
 | AI | `LlmProvider` interface, default **Claude API**, metered per tenant | Pay-per-use, swappable, quota-capped |
 | Auth | JWT access + rotating refresh, argon2id | No vendor fee; SSO later |
-| Hosting (MVP) | 1 VPS (4 vCPU/8 GB) running Docker Compose: Caddy → API + worker + Postgres + Redis | ≈ US$20–40/mo |
+| Hosting (MVP) | 1 Linux/amd64 VPS (4 vCPU/8 GB) running Docker Compose: Caddy → web + API, with Postgres + Redis | ≈ US$20–40/mo |
 | Hosting (scale) | Same containers on ECS/Fly/K8s, managed Postgres + replica, Redis managed, CDN | No rewrite; scale the stateless API/worker horizontally |
 
 Rejected alternatives (and why): Electron (heavy), Flutter (second language, no code sharing), Firebase/Supabase-only (poor fit for custom conflict-aware sync and cost grows with reads), microservices (ops cost for a small team), PouchDB/CouchDB (weak RBAC scoping per row), CRDT libraries (overkill for CRM records; field-level LWW with HLC is enough and simpler).
@@ -113,12 +113,10 @@ Tenancy: each request opens a transaction and runs `select set_config('app.tenan
 
 ```mermaid
 flowchart LR
-  dev["GitHub push"] --> CI["GitHub Actions<br/>lint · test · build"]
-  CI --> REG["Container registry"]
-  CI --> PAGES["Cloudflare Pages (web)"]
-  CI --> REL["GitHub Releases<br/>signed .msi/.dmg + updater JSON"]
-  CI --> EAS["EAS Build/Update<br/>iOS · Android"]
-  REG --> VPS["VPS: Caddy · API · Worker · PG · Redis"]
+  dev["GitHub tag"] --> CI["GitHub Actions<br/>lint · test · build"]
+  CI --> REG["GitHub Container Registry<br/>API + web images"]
+  REG --> MIG["VPS migration gate<br/>run ordered DB migrations"]
+  MIG --> VPS["Update VPS services<br/>Docker Compose · Caddy · API · web · PG · Redis"]
 ```
 
 ### Scaling path (no rewrite)
@@ -134,7 +132,7 @@ flowchart LR
 | Item | MVP / month |
 |---|---|
 | VPS 4 vCPU/8 GB | $20–40 |
-| Cloudflare Pages + R2 (low volume) | $0–5 |
+| Cloudflare R2 (low-volume uploads/backups) | $0–5 |
 | Domain, email (transactional) | $2–10 |
 | Sentry/Grafana free tiers | $0 |
 | Apple Developer / Google Play | $99/yr + $25 once |

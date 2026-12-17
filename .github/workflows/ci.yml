@@ -2,7 +2,11 @@
 # behaviour the product depends on could break without CI noticing. This job runs the black-box
 # suite against a real database and a really-running API, and C12 keeps mobile honest alongside it.
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
 
 env:
   NODE_VERSION: '22'
