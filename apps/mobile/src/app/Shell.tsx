@@ -7,6 +7,7 @@ import { SettingsProvider } from './settings-context';
 import { TABS } from './routes';
 import { useSession } from './session-context';
 import type { Sess } from './session';
+import { useLocale } from './locale-context';
 
 /**
  * C1 · The mobile shell: the tab bar, the offline banner, and the one place a screen is chosen.
@@ -17,6 +18,7 @@ import type { Sess } from './session';
  * on the web: as a value held here (openLeadId), never as an import between feature folders.
  */
 export function Shell({ sess, onSignOut }: { sess: Sess; onSignOut: () => void }) {
+  const { t: tx, tPlural } = useLocale();
   const sync = useSyncEngine(sess);
   const role = useSession().user.role;
   const tabs = useMemo(() => TABS.filter((tab) => can(role, tab.perm)), [role]);
@@ -32,7 +34,7 @@ export function Shell({ sess, onSignOut }: { sess: Sess; onSignOut: () => void }
     if (id) setActive('leads');
     setOpenLead(id);
   }, []);
-  if (!current) return <Text style={{ padding: t.s[5], color: t.muted }}>This account has no screens it may open.</Text>;
+  if (!current) return <Text style={{ padding: t.s[5], color: t.muted }}>{tx('mobile.shell.noScreens')}</Text>;
 
   const offline = sync.status.s === 'offline' || sync.status.s === 'error';
   const initialSyncProgress = sync.progress?.phase === 'initial'
@@ -45,21 +47,21 @@ export function Shell({ sess, onSignOut }: { sess: Sess; onSignOut: () => void }
       {offline && (
         <View accessibilityRole="alert" style={{ backgroundColor: t.warnSoft, paddingVertical: t.s[2], paddingHorizontal: t.s[4] }}>
           <Text style={{ color: t.warn, fontSize: t.text.sm }}>
-            Working offline{sync.status.p ? ` · ${sync.status.p} change${sync.status.p === 1 ? '' : 's'} waiting to sync` : ' · everything is saved on this phone'}
+            {tx('mobile.shell.offline')}{sync.status.p ? ` · ${tPlural('mobile.shell.waiting', sync.status.p)}` : ` · ${tx('mobile.shell.saved')}`}
           </Text>
         </View>)}
       {initialSyncProgress && (
         <View
           accessible
           accessibilityRole="progressbar"
-          accessibilityLabel={`Initial sync: ${initialSyncProgress.rowsProcessed} records across ${initialSyncProgress.pagesProcessed} pages`}
+          accessibilityLabel={`${tx('mobile.shell.initialSync')}: ${initialSyncProgress.rowsProcessed} ${tx('mobile.shell.records')} · ${initialSyncProgress.pagesProcessed} ${tx('mobile.shell.pages')}`}
           accessibilityLiveRegion="polite"
           style={{ flexDirection: 'row', alignItems: 'center', gap: t.s[2], paddingVertical: t.s[2], paddingHorizontal: t.s[4] }}
         >
           <ActivityIndicator size="small" color={t.brand} />
           <Text style={{ color: t.muted, fontSize: t.text.sm }}>
-            Initial sync · {initialSyncProgress.rowsProcessed.toLocaleString()} records · {initialSyncProgress.pagesProcessed} pages
-            {initialSyncProgress.hasMore ? ' · loading more' : ' · finishing'}
+            {tx('mobile.shell.initialSync')} · {initialSyncProgress.rowsProcessed.toLocaleString()} {tx('mobile.shell.records')} · {initialSyncProgress.pagesProcessed} {tx('mobile.shell.pages')}
+            {initialSyncProgress.hasMore ? ` · ${tx('mobile.shell.loadingMore')}` : ` · ${tx('mobile.shell.finishing')}`}
           </Text>
         </View>
       )}
@@ -76,29 +78,29 @@ export function Shell({ sess, onSignOut }: { sess: Sess; onSignOut: () => void }
         {primaryTabs.map((tab) => {
           const on = tab.key === current.key;
           return (
-            <Pressable key={tab.key} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={tab.label}
+            <Pressable key={tab.key} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={tx(tab.labelKey)}
               onPress={() => { setActive(tab.key); setOpenLead(null); setMoreOpen(false); }}
               style={{ flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', borderRadius: t.r.md, minHeight: 44,
                 backgroundColor: on ? t.brandSoft : 'transparent', marginHorizontal: 2 }}>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ fontSize: t.text.xs, color: on ? t.brandInk : t.muted, fontWeight: on ? '700' : '500' }}>{tab.label}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ fontSize: t.text.xs, color: on ? t.brandInk : t.muted, fontWeight: on ? '700' : '500' }}>{tx(tab.labelKey)}</Text>
             </Pressable>);
         })}
         {moreTabs.length > 0 && <Pressable accessibilityRole="button" accessibilityState={{ selected: moreTabs.some((tab) => tab.key === current.key), expanded: moreOpen }}
-          accessibilityLabel="More sections" onPress={() => setMoreOpen(true)}
+          accessibilityLabel={tx('mobile.tabs.moreSections')} onPress={() => setMoreOpen(true)}
           style={{ flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', minHeight: 44, borderRadius: t.r.md,
             backgroundColor: moreTabs.some((tab) => tab.key === current.key) ? t.brandSoft : 'transparent', marginHorizontal: 2 }}>
-          <Text style={{ color: moreTabs.some((tab) => tab.key === current.key) ? t.brandInk : t.muted, fontWeight: '600', fontSize: t.text.xs }}>More</Text>
+          <Text style={{ color: moreTabs.some((tab) => tab.key === current.key) ? t.brandInk : t.muted, fontWeight: '600', fontSize: t.text.xs }}>{tx('mobile.tabs.more')}</Text>
         </Pressable>}
       </View>
 
       <Modal visible={moreOpen} transparent animationType="slide" onRequestClose={() => setMoreOpen(false)} statusBarTranslucent>
         <View style={{ flex: 1, justifyContent: 'flex-end' }}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close sections menu" onPress={() => setMoreOpen(false)}
+          <Pressable accessibilityRole="button" accessibilityLabel={tx('mobile.shell.closeMenu')} onPress={() => setMoreOpen(false)}
             style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: t.scrim }} />
           <View style={{ backgroundColor: t.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: t.s[4], paddingBottom: t.s[5], borderWidth: 1, borderColor: t.line }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: t.s[2] }}>
-              <Text accessibilityRole="header" style={{ color: t.ink, fontFamily: 'Georgia', fontSize: t.text.xl }}>More</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => setMoreOpen(false)} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+              <Text accessibilityRole="header" style={{ color: t.ink, fontFamily: 'Georgia', fontSize: t.text.xl }}>{tx('mobile.tabs.more')}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={tx('mobile.leads.close')} onPress={() => setMoreOpen(false)} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                 <Text style={{ color: t.muted, fontSize: 24 }}>×</Text>
               </Pressable>
             </View>
@@ -109,7 +111,7 @@ export function Shell({ sess, onSignOut }: { sess: Sess; onSignOut: () => void }
                   setActive(tab.key); setOpenLead(null); setMoreOpen(false);
                 }} style={{ minHeight: 48, justifyContent: 'center', paddingHorizontal: t.s[3], borderRadius: t.r.md,
                   backgroundColor: selected ? t.brandSoft : 'transparent' }}>
-                  <Text style={{ color: selected ? t.brandInk : t.ink, fontSize: t.text.md, fontWeight: selected ? '700' : '500' }}>{tab.label}</Text>
+                  <Text style={{ color: selected ? t.brandInk : t.ink, fontSize: t.text.md, fontWeight: selected ? '700' : '500' }}>{tx(tab.labelKey)}</Text>
                 </Pressable>;
               })}
             </ScrollView>

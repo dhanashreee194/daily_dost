@@ -23,6 +23,27 @@ npm run typecheck    # what CI runs
 The API URL comes from `EXPO_PUBLIC_API_URL`; without it the app talks to
 `http://localhost:3000`, which is right for the iOS simulator and wrong for an Android emulator.
 
+## Localization (C30)
+
+The native app uses the framework-independent `createTranslator` API and catalogs in
+`packages/shared/src/i18n/`. The active locale is held in the mobile `LocaleProvider` and saved in
+Expo SecureStore under `daily-dost.locale`; a missing or unsupported saved value falls back to
+English. Select a language in
+the **You** tab. The context updates subscribers immediately, so a restart is not needed.
+
+Add user-facing messages under the corresponding `mobile` namespace in all three JSON catalogs.
+Keep interpolation placeholders identical and use plural objects for counts. Then run:
+
+```bash
+npm run i18n:validate -w @simplecrm/shared
+npm run mobile:typecheck
+```
+
+The shared translator provides fallback and `Intl.PluralRules` pluralization. Use the active locale
+with `Intl.NumberFormat` and `Intl.DateTimeFormat` for displayed values. Mobile static-string audit:
+`node apps/mobile/scripts/audit-i18n.mjs` (heuristic; dynamic API and server-provided text needs
+manual review).
+
 ## Builds (C11)
 
 `eas.json` defines three profiles:
