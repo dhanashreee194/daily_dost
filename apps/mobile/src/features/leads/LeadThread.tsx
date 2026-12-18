@@ -20,7 +20,7 @@ export function tickFor(m: Pick<Msg, 'direction' | 'status' | 'error'>, offline:
   switch (m.status) {
     case 'sent': return { icon: '✓', label: 'Sent', color: t.muted };
     case 'delivered': return { icon: '✓✓', label: 'Delivered', color: t.muted };
-    case 'read': return { icon: '✓✓', label: 'Read', color: '#2B7CD3' };
+    case 'read': return { icon: '✓✓', label: 'Read', color: t.ok };
     case 'failed': return { icon: '!', label: m.error ? `Not sent: ${m.error.replace(/_/g, ' ')}` : 'Not sent', color: t.danger };
     default: return offline
       ? { icon: '⏱', label: 'Waiting for signal: sends when you are back online', color: t.muted }
