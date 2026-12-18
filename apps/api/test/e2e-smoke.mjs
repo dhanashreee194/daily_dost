@@ -508,6 +508,9 @@ console.log('# role x endpoint matrix (A29)');
     ['POST   /v1/marketing/ai/next-action', 'y y y y y', { m: 'POST', p: '/v1/marketing/ai/next-action', b: { leadId: nowhere } }],
     ['GET    /v1/leads/:id/score',      'y y y y y', { m: 'GET',   p: `/v1/leads/${nowhere}/score` }],
     ['POST   /v1/leads/scores/recompute', 'y - - - -', { m: 'POST', p: '/v1/leads/scores/recompute' }],
+    ['GET    /v1/inbox',                'y y y - -', { m: 'GET',   p: '/v1/inbox' }],
+    ['GET    /v1/inbox/unread',         'y y y - -', { m: 'GET',   p: '/v1/inbox/unread' }],
+    ['POST   /v1/inbox/:leadId/read',   'y y y - -', { m: 'POST',  p: `/v1/inbox/${nowhere}/read`, b: {} }],
     ['POST   /v1/whatsapp/connect',     'y - - - -', { m: 'POST',  p: '/v1/whatsapp/connect', b: {} }],
     ['POST   /v1/sync/push',            'y y y y y', { m: 'POST',  p: '/v1/sync/push', b: { protocol: 1, deviceId: 'matrix', mutations: [] } }],
   ];
@@ -596,6 +599,56 @@ console.log('# server-enhanced lead score (C22)');
   const stored = await j(`/v1/leads/${id}/score`, { token: users.manager.accessToken });
   ok(stored.status === 200 && stored.body.source === 'nightly' && stored.body.score === live.body.score, 'after that the stored score is served, unchanged');
   ok((await j(`/v1/leads/${id}/score`, { token: users.exec2.accessToken })).status === 403, "a rep cannot read a teammate's lead score");
+}
+
+console.log('# conversations and global inbox (C19)');
+{
+  const { createHmac } = await import('node:crypto');
+  const connected = await j('/v1/whatsapp/connect', { token: users.owner.accessToken, method: 'POST',
+    body: { phoneNumberId: 'e2e-inbox-pn', accessToken: 'e2e-inbox-token-0123456789' } });
+  ok(connected.status === 201, 'the owner connects a number for the inbox test');
+  const leadId = randomUUID();
+  await push(users.exec1.accessToken, [mut('leads', leadId, { name: 'Inbox Probe', phone: '+919800011122', stage: 'New', temp: 'Warm',
+    valueMinor: 0, currency: 'INR', tags: [], waOptIn: true, ownerId: users.exec1.user.id })]);
+  const inbound = async (id, text) => {
+    const raw = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: {
+      metadata: { phone_number_id: 'e2e-inbox-pn' }, contacts: [{ profile: { name: 'Inbox Probe' } }],
+      messages: [{ id, from: '919800011122', type: 'text', text: { body: text }, timestamp: String(Math.floor(Date.now() / 1000)) }] } }] }] });
+    const sig = 'sha256=' + createHmac('sha256', process.env.WA_APP_SECRET ?? 'ci-wa-app-secret').update(raw).digest('hex');
+    return (await fetch(API + '/webhooks/whatsapp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: raw })).status;
+  };
+  ok(await inbound('wamid.inbox-1', 'Hi, is the sofa still available?') === 200, 'an inbound message arrives');
+  await new Promise((r) => setTimeout(r, 50));
+  await inbound('wamid.inbox-2', 'And what is the price?');
+  const threadFor = async (u) => (await j('/v1/inbox', { token: users[u].accessToken })).body.threads?.find((t) => t.leadId === leadId);
+  let t;
+  for (let i = 0; i < 40; i++) { t = await threadFor('exec1'); if (t?.unread >= 2) break; await new Promise((r) => setTimeout(r, 250)); }
+  ok(t?.unread === 2 && t.lastMessage.direction === 'in' && t.lastMessage.preview === 'And what is the price?',
+    `the rep's inbox shows the thread, 2 unread, newest message first (${t?.unread})`);
+  ok(t?.windowOpen === true && Date.parse(t.windowClosesAt) > Date.now(), 'with the 24 h reply window open');
+  ok(!(await threadFor('exec2')), "another rep's inbox does not show it");
+  ok(!!(await threadFor('manager')) && !!(await threadFor('owner')), 'their manager and the owner do');
+  const badge = (await j('/v1/inbox/unread', { token: users.exec1.accessToken })).body;
+  ok(badge.threads >= 1 && badge.messages >= 2, `the unread badge counts it (${badge.threads} threads, ${badge.messages} messages)`);
+  const unreadOnly = (await j('/v1/inbox?filter=unread', { token: users.exec1.accessToken })).body.threads;
+  ok(unreadOnly.some((x) => x.leadId === leadId), 'and the unread filter keeps it');
+
+  const read = await j(`/v1/inbox/${leadId}/read`, { token: users.exec1.accessToken, method: 'POST', body: {} });
+  ok(read.status === 200 && !!read.body.lastReadAt, 'the rep marks it read');
+  ok((await threadFor('exec1'))?.unread === 0, 'so it shows 0 unread for them');
+  ok((await threadFor('manager'))?.unread === 2, 'but reading is personal: their manager still sees 2 unread');
+  ok(!(await j('/v1/inbox?filter=unread', { token: users.exec1.accessToken })).body.threads.some((x) => x.leadId === leadId),
+    'and it drops out of the rep\'s unread filter');
+  const back = await j(`/v1/inbox/${leadId}/read`, { token: users.exec1.accessToken, method: 'POST', body: { upTo: '2020-01-01T00:00:00Z' } });
+  ok(back.body.lastReadAt === read.body.lastReadAt, 'a stale read marker never moves it back');
+  ok((await j(`/v1/inbox/${leadId}/read`, { token: users.exec2.accessToken, method: 'POST', body: {} })).status === 403,
+    "a rep cannot touch a teammate's conversation");
+
+  const page1 = (await j('/v1/inbox?limit=1', { token: users.owner.accessToken })).body;
+  ok(page1.threads.length === 1 && typeof page1.nextCursor === 'string', 'the inbox pages');
+  const page2 = (await j(`/v1/inbox?limit=1&cursor=${page1.nextCursor}`, { token: users.owner.accessToken })).body;
+  ok(page2.threads.length <= 1 && page2.threads[0]?.leadId !== page1.threads[0].leadId, 'and the next page carries on without repeats');
+  ok((await j('/v1/inbox?cursor=nonsense', { token: users.owner.accessToken })).status === 400, 'a bad cursor is a 400');
 }
 
 console.log('# protocol negotiation (A19)');
