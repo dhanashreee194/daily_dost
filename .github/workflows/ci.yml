@@ -183,7 +183,7 @@ jobs:
       - name: Install macOS Tauri prerequisites
         if: runner.os == 'macOS'
         run: |
-          curl --proto 'https://' https://sh.rustup.rs -sSf | sh -s -- -y
+          curl --proto '=https' https://sh.rustup.rs -sSf | sh -s -- -y
           source $HOME/.cargo/env
           rustup target add aarch64-apple-darwin
 
@@ -241,7 +241,6 @@ jobs:
   windows-runtime:
     name: Windows runtime smoke test
     runs-on: windows-latest
-    if: runner.os == 'Windows'
     steps:
       - uses: actions/checkout@v4
 
@@ -253,7 +252,6 @@ jobs:
   macos-runtime:
     name: macOS runtime smoke test
     runs-on: macos-latest
-    if: runner.os == 'macOS'
     steps:
       - uses: actions/checkout@v4
 
