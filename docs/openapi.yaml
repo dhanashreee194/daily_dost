@@ -1091,6 +1091,79 @@ paths:
         '404': { description: No such template. }
         '409': { description: Not a draft, or no WhatsApp Business account connected. }
         '422': { description: Meta refused the request; `message` has Meta's words. }
+  /v1/inbox:
+    get:
+      tags: [whatsapp]
+      summary: Conversations the caller can see, newest first, with personal unread counts. Requires `message:read`.
+      description: |
+        C19. One conversation per lead with WhatsApp messages, scoped like the lead itself (own, team or all).
+        `windowOpen` says whether a free-form reply is allowed (24 h since the last inbound message).
+      parameters:
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: filter, in: query, schema: { type: string, enum: [all, unread], default: all } }
+      responses:
+        '200':
+          description: A page of conversations.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  threads:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        leadId: { type: string, format: uuid }
+                        leadName: { type: string }
+                        phone: { type: string, nullable: true }
+                        ownerId: { type: string, format: uuid }
+                        lastMessage:
+                          type: object
+                          properties:
+                            id: { type: string, format: uuid }
+                            direction: { type: string, enum: [in, out] }
+                            status: { type: string }
+                            preview: { type: string }
+                            createdAt: { type: string, format: date-time }
+                        unread: { type: integer }
+                        lastInboundAt: { type: string, format: date-time, nullable: true }
+                        windowOpen: { type: boolean }
+                        windowClosesAt: { type: string, format: date-time, nullable: true }
+                  nextCursor: { type: string, nullable: true }
+        '400': { description: Bad cursor or limit. }
+        '403': { description: Missing `message:read`. }
+  /v1/inbox/unread:
+    get:
+      tags: [whatsapp]
+      summary: Unread badge counts for the caller. Requires `message:read`.
+      responses:
+        '200':
+          description: Counts.
+          content:
+            application/json:
+              schema: { type: object, properties: { threads: { type: integer }, messages: { type: integer } } }
+        '403': { description: Missing `message:read`. }
+  /v1/inbox/{leadId}/read:
+    post:
+      tags: [whatsapp]
+      summary: Mark a conversation read for the caller, up to `upTo` or its newest message. Never moves back.
+      parameters:
+        - { name: leadId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { upTo: { type: string, format: date-time } } }
+      responses:
+        '200':
+          description: The read marker.
+          content:
+            application/json:
+              schema: { type: object, properties: { leadId: { type: string, format: uuid }, lastReadAt: { type: string, format: date-time } } }
+        '400': { description: Bad body. }
+        '403': { description: Not your conversation. }
+        '404': { description: No such conversation. }
   /v1/leads/{id}/score:
     get:
       tags: [leads]
