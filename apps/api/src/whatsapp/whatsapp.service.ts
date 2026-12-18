@@ -172,9 +172,14 @@ export class WhatsappService {
     if (!isTemplate && !inWindow) throw new PermanentWhatsappError('business_rule', 'outside_24h_window_use_template');
     if (isTemplate && !lead.wa_opt_in && !inWindow) throw new PermanentWhatsappError('business_rule', 'no_opt_in');
 
+    // C14 · Send in the language the template was approved in.
+    const language = isTemplate
+      ? (await this.db.tx(tenantId, async (c) => (await c.query(
+          `select language from whatsapp_templates where name = $1 order by (status = 'APPROVED') desc limit 1`, [m.template_name])).rows[0]?.language)) ?? 'en'
+      : 'en';
     const body = isTemplate
       ? { messaging_product: 'whatsapp', to: digits(lead.phone), type: 'template',
-          template: { name: m.template_name, language: { code: 'en' },
+          template: { name: m.template_name, language: { code: language },
             components: m.template_vars?.length ? [{ type: 'body', parameters: m.template_vars.map((t: string) => ({ type: 'text', text: t })) }] : [] } }
       : { messaging_product: 'whatsapp', to: digits(lead.phone), type: 'text', text: { body: m.body } };
 
