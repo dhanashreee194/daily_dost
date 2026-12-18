@@ -62,6 +62,8 @@ h2{font-size:var(--t-lg)}
 .note{background:var(--surface-2);border:1px solid var(--line);padding:var(--s3);border-radius:var(--r-md);margin-top:var(--s2);font-size:var(--t-md)}
 .note.warn{background:var(--warn-soft);border-color:var(--warn);color:var(--ink)}
 .note .btn{margin-left:var(--s1)}
+.pwa-banner{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);flex-wrap:wrap}
+.pwa-banner .btn{margin-left:0}
 
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-xl);padding:19px;box-shadow:var(--shadow)}
 /* B16 · AI usage */
