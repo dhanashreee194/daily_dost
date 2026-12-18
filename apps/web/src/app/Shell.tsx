@@ -13,6 +13,7 @@ import { useSession } from './session-context';
 import { OfflineBanner } from './OfflineBanner';
 import { ThemeSelector } from './ThemeSelector';
 import { DesktopUpdater } from './DesktopUpdater';
+import { AppLockControls } from './AppLock';
 
 /**
  * B2 · App shell: role-aware nav, search, sync status, modals and the command palette.
@@ -64,6 +65,7 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
         </nav>
         <div className="small">
           <DesktopUpdater />
+          <AppLockControls />
           <div className="theme-picker"><span>Appearance</span><ThemeSelector value={theme} onChange={setTheme} /></div>
           <div className="who">{session.user.name}<br />{role.replace('_', ' ')}</div>
           <button className="btn" style={{ width: '100%' }} onClick={onLogout}>Sign out</button>

@@ -16,6 +16,7 @@ import { isTauriRuntime } from './tauri-runtime';
 import { SessionProvider } from './session-context';
 import { SettingsProvider } from './settings-context';
 import { Shell } from './Shell';
+import { AppLockGate, appLock } from './AppLock';
 
 /**
  * Session gate. Everything below it can assume a session, which is why features call
@@ -91,24 +92,28 @@ export function App() {
         onDone={(s) => { setEnded(false); setSession(s); }} />
     </>;
   }
+  const signOut = async () => {
+    try {
+      await logout();
+    } catch (error) {
+      console.error('Could not clear the refresh token during sign-out', error);
+    }
+    await appLock?.clear().catch(() => undefined);
+    await wipeLocal();
+    setSession(null);
+  };
   return (
     <>
       {authStorageError && <div className="err" role="alert">{authStorageError}</div>}
-      <SessionProvider value={session}>
-        <SettingsProvider>
-          <HashRouter>
-            <Shell onLogout={async () => {
-              try {
-                await logout();
-              } catch (error) {
-                console.error('Could not clear the refresh token during sign-out', error);
-              }
-              await wipeLocal();
-              setSession(null);
-            }} />
-          </HashRouter>
-        </SettingsProvider>
-      </SessionProvider>
+      <AppLockGate onForgot={signOut}>
+        <SessionProvider value={session}>
+          <SettingsProvider>
+            <HashRouter>
+              <Shell onLogout={signOut} />
+            </HashRouter>
+          </SettingsProvider>
+        </SessionProvider>
+      </AppLockGate>
     </>
   );
 }
