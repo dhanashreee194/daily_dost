@@ -31,7 +31,9 @@ Sentry, JWT, and metrics values. Until configured, leave AI disabled with `AI_PR
 Allow inbound TCP 80/443 (and UDP 443 for HTTP/3) and SSH from the GitHub Actions runner or a
 trusted deployment network. Postgres and Redis are on an internal Docker network and have no
 published host ports. Back up the named Postgres volume before release deployments; migrations are
-forward-only and must remain compatible with the running version.
+forward-only and must remain compatible with the running version. See
+[BACKUP-RUNBOOK.md](./BACKUP-RUNBOOK.md) for the automated PostgreSQL PITR backup setup (`db-backup`,
+WAL archiving) and the non-destructive restore drill (`scripts/restore-pitr-drill.sh`).
 
 ## GitHub configuration
 
