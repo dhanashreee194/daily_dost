@@ -27,10 +27,12 @@ export interface LockStorage {
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const subtle = () => globalThis.crypto.subtle;
+/** TS 5.7 types byte arrays by their backing buffer; WebCrypto wants a plain ArrayBuffer-backed one. */
+const bs = (u: Uint8Array) => u as unknown as BufferSource;
 
 async function pinKey(pin: string, salt: Uint8Array, rounds: number): Promise<CryptoKey> {
-  const base = await subtle().importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveKey']);
-  return subtle().deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: rounds }, base,
+  const base = await subtle().importKey('raw', bs(new TextEncoder().encode(pin)), 'PBKDF2', false, ['deriveKey']);
+  return subtle().deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bs(salt), iterations: rounds }, base,
     { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 
@@ -67,10 +69,10 @@ export class AppLock {
     const raw = globalThis.crypto.getRandomValues(new Uint8Array(32));
     const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
     const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-    const wrapped = new Uint8Array(await subtle().encrypt({ name: 'AES-GCM', iv }, await pinKey(pin, salt, this.rounds), raw));
+    const wrapped = new Uint8Array(await subtle().encrypt({ name: 'AES-GCM', iv: bs(iv) }, await pinKey(pin, salt, this.rounds), bs(raw)));
     const rec: LockRecord = { v: 1, salt: b64(salt), iv: b64(iv), wrapped: b64(wrapped), rounds: this.rounds, failures: 0, lastFailAt: null };
     await this.store.set(JSON.stringify(rec));
-    this.key = await subtle().importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    this.key = await subtle().importKey('raw', bs(raw), 'AES-GCM', false, ['encrypt', 'decrypt']);
     raw.fill(0);
     this.emit();
   }
@@ -82,8 +84,8 @@ export class AppLock {
     if (wait > 0) return { ok: false, reason: 'wait', waitMs: wait };
     let raw: Uint8Array;
     try {
-      raw = new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv: unb64(rec.iv) },
-        await pinKey(pin, unb64(rec.salt), rec.rounds), unb64(rec.wrapped)));
+      raw = new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv: bs(unb64(rec.iv)) },
+        await pinKey(pin, unb64(rec.salt), rec.rounds), bs(unb64(rec.wrapped))));
     } catch {
       const next = { ...rec, failures: rec.failures + 1, lastFailAt: now };
       await this.store.set(JSON.stringify(next));
@@ -91,7 +93,7 @@ export class AppLock {
       return w > 0 ? { ok: false, reason: 'wait', waitMs: w } : { ok: false, reason: 'wrong_pin' };
     }
     if (rec.failures) await this.store.set(JSON.stringify({ ...rec, failures: 0, lastFailAt: null }));
-    this.key = await subtle().importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    this.key = await subtle().importKey('raw', bs(raw), 'AES-GCM', false, ['encrypt', 'decrypt']);
     raw.fill(0);
     this.emit();
     return { ok: true };
