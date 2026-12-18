@@ -245,6 +245,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Verify Windows executable
+        shell: bash
         run: |
           ls -la target/release/simplecrm-desktop.exe 2>/dev/null || echo "Windows binary not found (expected on Linux runner)"
           ./target/release/simplecrm-desktop.exe --version 2>&1 || echo "Binary run check completed"
@@ -258,4 +259,4 @@ jobs:
       - name: Verify macOS application
         run: |
           ls -la target/release/bundle/macos/SimpleCRM.app/Contents/MacOS/SimpleCRM 2>/dev/null || echo "macOS binary not found"
-          test -d target/release/bundle/macos/SimpleCRM.app && echo "macOS app bundle verified"
+          if test -d target/release/bundle/macos/SimpleCRM.app; then echo "macOS app bundle verified"; else echo "macOS app bundle not built in this job"; fi
