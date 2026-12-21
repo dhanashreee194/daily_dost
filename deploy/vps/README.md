@@ -62,3 +62,14 @@ and creates a GitHub Release. A failed migration leaves the existing API/web con
 For an existing database, ensure the configured `POSTGRES_USER` and `POSTGRES_DB` match its
 administrative credentials. The migration step updates the `crm_app` password to `CRM_APP_PASSWORD`
 before the API is restarted. The configured `DATABASE_URL` is assembled by Compose from that value.
+
+## Release verification (B30)
+
+After a release deploy, confirm the web release is serving correctly:
+
+- `https://$APP_DOMAIN/` serves the web app (Caddy terminates HTTPS on 443; HTTP on 80 is also accepted).
+- `https://$APP_DOMAIN/version.json` returns `{ "version": "<tag>", "revision": "<sha>" }` — the versioned build from the release tag.
+- `https://$APP_DOMAIN/v1/...` API calls reach the API container through Caddy's `/v1/*` reverse proxy. The web derives the API base from `window.location.origin` when `VITE_API_URL` is unset, so no build-time secret is required.
+- `docker compose --env-file .env -f compose.yml ps` shows `api` and `web` healthy.
+
+The VPS environment files (`.env`, `.env.api`) must exist on the VPS with real values (`APP_DOMAIN`, `IMAGE_PREFIX`, `RELEASE_VERSION`, `CRM_APP_PASSWORD`, etc.) before the first release. Placeholder values in `deploy/vps/*.example` are not production credentials and must not be committed.
