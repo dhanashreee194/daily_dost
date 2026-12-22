@@ -305,7 +305,8 @@ safe to run.
 | B4 | Sync UX: offline/syncing/pending/error/conflict, rejection inbox | 3 | S5 | open | the engine already emits an `upgrade` state nothing renders yet |
 | C8 | Mobile sync UX, wipe on deactivation, initial-sync progress | 2 | S6 | open | the server side is on `main`; a role change sets the same flag (PR #5), so the client has two reasons to wipe |
 | B23 A32 A33 | Desktop shell, signed installers, test matrix | 9 | S7–S8 | blocked | code-signing certificates must be ordered now |
-| C7 C29 | Push registration and scheduled jobs | 5 | S10–S13 | open | |
+| C7 | Push registration (FCM/APNs via Expo) + per-user notification preferences | 3 | S10–S13 | done | Backend `POST /v1/push/tokens` register/revoke/list, `POST /v1/push/send`, `push_tokens` table, dev log provider; mobile `registerPushToken` ready for expo-notifications |
+| C29 | Scheduled jobs: reminder pushes, campaign dispatch, score refresh | 2 | S10–S13 | open | |
 | A31 B19 B20 B21 C30 | i18n and accessibility | 10 | S9–S13 | open | a missing key must fail the build |
 | A25 A26 A27 B22 B29 B30 C10 | Security, load, backups, Playwright, launch | 17 | S8–S13 | open | |
 
