@@ -400,6 +400,34 @@ in `0003`, and both are two-day tasks that make inbound WhatsApp behave like a r
 - Done when: a STOP blocks every later marketing send for that contact, and a new WhatsApp lead lands on the right
   rep rather than always the owner.
 
+### 6.5 C29 · Scheduled jobs (reminder pushes, campaign dispatch, score refresh)
+
+Built on the A24 durable job queue (`JobQueue` interface + `BullMQJobQueue` in `apps/api/src/whatsapp/job-queue.ts`).
+New code lives in `apps/api/src/jobs/`:
+
+- `jobs.scheduler.ts` — `JobScheduler` registers two BullMQ schedulers with stable ids via `upsertJobScheduler`:
+  `campaign-dispatch-scheduler` and `reminder-push-scheduler`, both `* * * * *` (every minute, Asia/Kolkata).
+  `upsertJobScheduler` keeps exactly one schedule per id no matter how many API instances start, so restarts and
+  scale-out never create duplicate schedules. The worker runs with `concurrency: 1`, so a job type never overlaps
+  itself. Controlled by `JOBS_SCHEDULER` (on/off, default on). Score refresh is provided by the existing
+  `ScoringScheduler` on its own `lead-scores` queue (`SCORING_NIGHTLY`, 02:30 IST).
+
+- `jobs.service.ts` — `JobsService.dispatchCampaigns()` and `JobsService.sendReminders()`.
+  - Campaign dispatch: every minute, dispatches approved campaigns whose `scheduled_at` has passed. Creates one
+    outbound message + outbox row per matching lead (deterministic UUID v5 per campaign:lead, `ON CONFLICT DO
+    NOTHING`), then enqueues a WhatsApp send job keyed by the outbox id. `getJob` is checked before `add`, so a job
+    is never enqueued twice. A campaign is flipped to `dispatched` only after all its leads are queued, so a crash
+    mid-campaign re-queues only the remaining leads on the next run.
+  - Reminder pushes: every minute, creates a reminder message for every open task whose `due_at` has passed and that
+    has not already been reminded (sent/delivered/read) or failed. Deterministic message id per task, de-duplicated
+    send jobs.
+
+Idempotency across restarts and overlapping runs: stable scheduler ids + `upsertJobScheduler` (one schedule),
+concurrency-1 worker (no self-overlap), deterministic ids + `ON CONFLICT DO NOTHING` (no duplicate messages), and
+`getJob`-before-`add` (no duplicate sends).
+
+Wired into `AppModule` via `JobsModule` (imports `WhatsappModule` to reuse `BullMQJobQueue`).
+
 ---
 
 ## 7 · External blockers — start these before their sprint
