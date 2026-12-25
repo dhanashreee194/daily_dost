@@ -73,6 +73,10 @@ export const envSchema = z.object({
   A22_BENCH_DATABASE_URL: z.string().url().optional(),
   A22_BENCH_ROWS: z.coerce.number().int().positive().optional(),
   A22_BENCH_SAMPLES: z.coerce.number().int().positive().optional(),
+
+  // C29 · scheduled jobs (campaign dispatch, reminder pushes). `off` stops the schedulers;
+  // score refresh stays controlled by SCORING_NIGHTLY.
+  JOBS_SCHEDULER: z.enum(['on', 'off']).default('on'),
 })
   .superRefine((env, ctx) => {
     const add = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
