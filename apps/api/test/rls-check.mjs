@@ -41,7 +41,7 @@ ok(!rolbypassrls, 'the app role cannot bypass RLS');
 
 const tables = ['users', 'leads', 'tasks', 'notes', 'messages', 'change_log',
   'applied_mutations', 'campaigns', 'ai_runs', 'audit_log', 'lead_stage_history',
-  'user_tokens', 'devices', 'conflict_records', 'lead_scores',
+  'user_tokens', 'devices', 'conflict_records', 'lead_scores', 'conversation_reads',
   'whatsapp_job_outbox', 'whatsapp_job_dlq', 'whatsapp_job_dlq_replay_attempts'];
 const policies = (await pool.query(
   `select c.relname, c.relrowsecurity, c.relforcerowsecurity, count(p.polname)::int as policies
