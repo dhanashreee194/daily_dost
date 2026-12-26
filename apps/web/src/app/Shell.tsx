@@ -11,6 +11,8 @@ import { useOpenLead, useSearchQuery } from './navigation';
 import { ROUTES } from './routes';
 import { useSession } from './session-context';
 import { OfflineBanner } from './OfflineBanner';
+import { PwaBanner } from './PwaBanner';
+import { pwa, usePwaState } from './pwa';
 import { ThemeSelector } from './ThemeSelector';
 import { DesktopUpdater } from './DesktopUpdater';
 import { AppLockControls } from './AppLock';
@@ -32,6 +34,7 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const pwaState = usePwaState();
   const [theme, setTheme] = useState<'light' | 'dark' | 'system'>(() => {
     try { const saved = localStorage.getItem('dailydost.theme'); return saved === 'dark' || saved === 'system' ? saved : 'light'; } catch { return 'light'; }
   });
@@ -44,13 +47,6 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
     return () => media.removeEventListener('change', apply);
   }, [theme]);
 
-  const actions: Command[] = [
-    { id: 'sync', label: 'Sync now', hint: 'Action', run: () => void syncNow().catch(() => undefined) },
-    ...(can(role, 'lead:create') ? [{ id: 'add-lead', label: 'Add a lead', hint: 'Action', run: () => setModal('lead') }] : []),
-    ...(can(role, 'task:create') ? [{ id: 'add-task', label: 'Add a task', hint: 'Action', run: () => setModal('task') }] : []),
-    { id: 'logout', label: 'Sign out', hint: 'Action', run: onLogout },
-  ];
-
   const shortcuts: Shortcut[] = [
     { key: 'k', mod: true, label: 'Command palette', desc: 'Jump to a screen, a person, or an action.', run: () => setPalette((p) => !p) },
     { key: '/', global: true, label: 'Search', desc: 'Focus the shell search box.', run: () => { searchRef.current?.focus(); } },
@@ -59,6 +55,14 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
   ];
 
   useKeyboardShortcuts(shortcuts);
+
+  const actions: Command[] = [
+    { id: 'sync', label: 'Sync now', hint: 'Action', run: () => void syncNow().catch(() => undefined) },
+    ...(can(role, 'lead:create') ? [{ id: 'add-lead', label: 'Add a lead', hint: 'Action', run: () => setModal('lead') }] : []),
+    ...(can(role, 'task:create') ? [{ id: 'add-task', label: 'Add a task', hint: 'Action', run: () => setModal('task') }] : []),
+    ...(pwaState.canInstall && !pwaState.installed ? [{ id: 'install-pwa', label: 'Install app', hint: 'Action', run: () => void pwa.promptInstall() }] : []),
+    { id: 'logout', label: 'Sign out', hint: 'Action', run: onLogout },
+  ];
 
   return (
     <div className="app">
@@ -91,6 +95,7 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
         </header>
 
         <OfflineBanner />
+        <PwaBanner />
         <Suspense fallback={<div className="empty">Loading…</div>}>
           <Routes>
             {nav.map((r) => <Route key={r.path} path={r.path} element={<r.Component />} />)}
