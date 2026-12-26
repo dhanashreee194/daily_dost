@@ -57,6 +57,8 @@ jobs:
           cache-dependency-path: package-lock.json
 
       - run: npm ci
+      - name: Dependency vulnerability scan (A25)
+        run: npm audit --production
       - name: Module boundaries (B31)
         run: npm run lint
       - name: Validate shared locale catalogs (A31)
