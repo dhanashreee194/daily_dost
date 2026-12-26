@@ -29,6 +29,6 @@ import { TemplatesService } from './templates.service';
     TemplatesService,
     TemplateStatusScheduler,
   ],
-  exports: [WhatsappService, RedisConnectionProvider, TemplatesService],
+  exports: [WhatsappService, RedisConnectionProvider, BullMQJobQueue, TemplatesService],
 })
 export class WhatsappModule {}
