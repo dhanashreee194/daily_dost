@@ -13,5 +13,6 @@ export * from './uuid';
 export * from './won-lost';
 export * from './lead-form';
 export * from './next-action';
+export * from './templates';
 export { LOCALES, createTranslator, resolveLocale, localeCatalogs } from './i18n';
 export type { Locale, TranslationKey, PluralTranslationKey, InterpolationParams, TranslatorOptions } from './i18n';

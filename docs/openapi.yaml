@@ -1021,6 +1021,149 @@ paths:
                         tokensOut: { type: integer }
                         costMicro: { type: integer }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/whatsapp/templates:
+    get:
+      tags: [whatsapp]
+      summary: Every WhatsApp template with its Meta review status. Requires `campaign:read`.
+      description: C14. A rejected template carries Meta's reason (`rejectedReason`) and a plain explanation (`rejectedText`).
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [DRAFT, PENDING, APPROVED, REJECTED, PAUSED, DISABLED] } }
+      responses:
+        '200': { description: Templates., content: { application/json: { schema: { type: array, items: { type: object, properties: { id: { type: string, format: uuid }, name: { type: string }, language: { type: string }, category: { type: string }, body: { type: string }, footer: { type: string, nullable: true }, variables: { type: array, items: { type: object } }, status: { type: string, enum: [DRAFT, PENDING, APPROVED, REJECTED, PAUSED, DISABLED] }, metaTemplateId: { type: string, nullable: true }, rejectedReason: { type: string, nullable: true }, rejectedText: { type: string, nullable: true } } } } } } }
+        '400': { description: Unknown status. }
+        '403': { description: Missing `campaign:read`. }
+    post:
+      tags: [whatsapp]
+      summary: Save a template draft. Requires `campaign:create`.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name, body], properties: { name: { type: string, pattern: '^[a-z0-9_]+$' }, language: { type: string, default: en }, category: { type: string, enum: [MARKETING, UTILITY, AUTHENTICATION] }, body: { type: string }, footer: { type: string }, variables: { type: array, items: { type: object, properties: { index: { type: integer }, field: { type: string, enum: [firstName, name, company, interest, phone, custom] }, example: { type: string } } } } } } } } }
+      responses:
+        '201': { description: The draft., content: { application/json: { schema: { type: object, properties: { id: { type: string, format: uuid }, name: { type: string }, language: { type: string }, category: { type: string }, body: { type: string }, footer: { type: string, nullable: true }, variables: { type: array, items: { type: object } }, status: { type: string, enum: [DRAFT, PENDING, APPROVED, REJECTED, PAUSED, DISABLED] }, metaTemplateId: { type: string, nullable: true }, rejectedReason: { type: string, nullable: true }, rejectedText: { type: string, nullable: true } } } } } }
+        '400': { description: Breaks Meta's naming or length rules. }
+        '403': { description: Missing `campaign:create`. }
+        '409': { description: A template with this name and language exists. }
+  /v1/whatsapp/templates/approved:
+    get:
+      tags: [whatsapp]
+      summary: Approved templates for the send picker. Requires `message:send`.
+      responses:
+        '200': { description: Approved templates., content: { application/json: { schema: { type: array, items: { type: object, properties: { id: { type: string, format: uuid }, name: { type: string }, language: { type: string }, category: { type: string }, body: { type: string }, footer: { type: string, nullable: true }, variables: { type: array, items: { type: object } }, status: { type: string, enum: [DRAFT, PENDING, APPROVED, REJECTED, PAUSED, DISABLED] }, metaTemplateId: { type: string, nullable: true }, rejectedReason: { type: string, nullable: true }, rejectedText: { type: string, nullable: true } } } } } } }
+        '403': { description: Missing `message:send`. }
+  /v1/whatsapp/templates/sync:
+    post:
+      tags: [whatsapp]
+      summary: Pull review status from Meta now (the poll runs every 15 minutes). Requires `campaign:create`.
+      responses:
+        '200': { description: How many templates changed., content: { application/json: { schema: { type: object, properties: { changed: { type: integer } } } } } }
+        '403': { description: Missing `campaign:create`. }
+        '409': { description: No WhatsApp Business account connected. }
+  /v1/whatsapp/templates/{id}:
+    patch:
+      tags: [whatsapp]
+      summary: Edit a draft or fix a rejected template (it goes back to draft). Requires `campaign:create`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name, body], properties: { name: { type: string, pattern: '^[a-z0-9_]+$' }, language: { type: string, default: en }, category: { type: string, enum: [MARKETING, UTILITY, AUTHENTICATION] }, body: { type: string }, footer: { type: string }, variables: { type: array, items: { type: object, properties: { index: { type: integer }, field: { type: string, enum: [firstName, name, company, interest, phone, custom] }, example: { type: string } } } } } } } } }
+      responses:
+        '200': { description: The draft., content: { application/json: { schema: { type: object, properties: { id: { type: string, format: uuid }, name: { type: string }, language: { type: string }, category: { type: string }, body: { type: string }, footer: { type: string, nullable: true }, variables: { type: array, items: { type: object } }, status: { type: string, enum: [DRAFT, PENDING, APPROVED, REJECTED, PAUSED, DISABLED] }, metaTemplateId: { type: string, nullable: true }, rejectedReason: { type: string, nullable: true }, rejectedText: { type: string, nullable: true } } } } } }
+        '400': { description: Invalid draft. }
+        '403': { description: Missing `campaign:create`. }
+        '404': { description: No such template. }
+        '409': { description: Not editable (pending or approved), or a reviewed template's name or language changed. }
+    delete:
+      tags: [whatsapp]
+      summary: Delete a template, at Meta too if it was submitted. Requires `campaign:create`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Deleted. }
+        '403': { description: Missing `campaign:create`. }
+        '404': { description: No such template. }
+  /v1/whatsapp/templates/{id}/submit:
+    post:
+      tags: [whatsapp]
+      summary: Submit a draft to Meta for review. Requires `campaign:create`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Submitted; status is now PENDING., content: { application/json: { schema: { type: object, properties: { id: { type: string, format: uuid }, name: { type: string }, language: { type: string }, category: { type: string }, body: { type: string }, footer: { type: string, nullable: true }, variables: { type: array, items: { type: object } }, status: { type: string, enum: [DRAFT, PENDING, APPROVED, REJECTED, PAUSED, DISABLED] }, metaTemplateId: { type: string, nullable: true }, rejectedReason: { type: string, nullable: true }, rejectedText: { type: string, nullable: true } } } } } }
+        '400': { description: Breaks Meta's variable rules; `problems` lists why. }
+        '403': { description: Missing `campaign:create`. }
+        '404': { description: No such template. }
+        '409': { description: Not a draft, or no WhatsApp Business account connected. }
+        '422': { description: Meta refused the request; `message` has Meta's words. }
+  /v1/inbox:
+    get:
+      tags: [whatsapp]
+      summary: Conversations the caller can see, newest first, with personal unread counts. Requires `message:read`.
+      description: |
+        C19. One conversation per lead with WhatsApp messages, scoped like the lead itself (own, team or all).
+        `windowOpen` says whether a free-form reply is allowed (24 h since the last inbound message).
+      parameters:
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: filter, in: query, schema: { type: string, enum: [all, unread], default: all } }
+      responses:
+        '200':
+          description: A page of conversations.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  threads:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        leadId: { type: string, format: uuid }
+                        leadName: { type: string }
+                        phone: { type: string, nullable: true }
+                        ownerId: { type: string, format: uuid }
+                        lastMessage:
+                          type: object
+                          properties:
+                            id: { type: string, format: uuid }
+                            direction: { type: string, enum: [in, out] }
+                            status: { type: string }
+                            preview: { type: string }
+                            createdAt: { type: string, format: date-time }
+                        unread: { type: integer }
+                        lastInboundAt: { type: string, format: date-time, nullable: true }
+                        windowOpen: { type: boolean }
+                        windowClosesAt: { type: string, format: date-time, nullable: true }
+                  nextCursor: { type: string, nullable: true }
+        '400': { description: Bad cursor or limit. }
+        '403': { description: Missing `message:read`. }
+  /v1/inbox/unread:
+    get:
+      tags: [whatsapp]
+      summary: Unread badge counts for the caller. Requires `message:read`.
+      responses:
+        '200':
+          description: Counts.
+          content:
+            application/json:
+              schema: { type: object, properties: { threads: { type: integer }, messages: { type: integer } } }
+        '403': { description: Missing `message:read`. }
+  /v1/inbox/{leadId}/read:
+    post:
+      tags: [whatsapp]
+      summary: Mark a conversation read for the caller, up to `upTo` or its newest message. Never moves back.
+      parameters:
+        - { name: leadId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { upTo: { type: string, format: date-time } } }
+      responses:
+        '200':
+          description: The read marker.
+          content:
+            application/json:
+              schema: { type: object, properties: { leadId: { type: string, format: uuid }, lastReadAt: { type: string, format: date-time } } }
+        '400': { description: Bad body. }
+        '403': { description: Not your conversation. }
+        '404': { description: No such conversation. }
   /v1/leads/{id}/score:
     get:
       tags: [leads]

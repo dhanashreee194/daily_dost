@@ -7,6 +7,7 @@ import { DbService } from '../db/db.service';
 import { encrypt } from '../common/crypto';
 import { WhatsappService } from './whatsapp.service';
 import { WhatsappOutboxService } from './whatsapp-outbox';
+import { TemplatesService } from './templates.service';
 
 const dlqQuerySchema = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) });
 
@@ -16,6 +17,7 @@ export class WhatsappController {
     private wa: WhatsappService,
     private db: DbService,
     private readonly outbox: WhatsappOutboxService,
+    private readonly templates: TemplatesService,
   ) {}
 
   /** Meta webhook verification handshake. */
@@ -33,6 +35,8 @@ export class WhatsappController {
     // ack fast; processing errors are logged, Meta retries only on non-200
     const requestId = typeof req.id === 'string' ? req.id : randomUUID();
     this.wa.handleWebhook(body, requestId).catch((e) => this.wa.reportWebhookFailure(e, requestId));
+    // C14 · Template review results arrive on the same webhook, keyed by WABA id.
+    this.templates.onWebhook(body).catch((e) => this.wa.reportWebhookFailure(e, requestId));
     return { ok: true };
   }
 

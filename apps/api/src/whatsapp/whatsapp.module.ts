@@ -8,10 +8,14 @@ import { BullMQJobQueue, WHATSAPP_JOB_QUEUE } from './job-queue';
 import { REDIS_CLIENT_FACTORY, REDIS_URL, RedisConnectionProvider } from './redis-connection';
 import { WhatsappWorker } from './whatsapp-worker';
 import { WhatsappOutboxService } from './whatsapp-outbox';
+import { GraphTemplateApi, META_TEMPLATE_API } from './meta-templates';
+import { TemplatesController } from './templates.controller';
+import { TemplateStatusScheduler } from './templates.scheduler';
+import { TemplatesService } from './templates.service';
 
 @Module({
   imports: [MetricsModule],
-  controllers: [WhatsappController],
+  controllers: [WhatsappController, TemplatesController],
   providers: [
     { provide: REDIS_URL, useFactory: () => loadEnv().REDIS_URL },
     { provide: REDIS_CLIENT_FACTORY, useValue: (url: string, options: RedisOptions) => new Redis(url, options) },
@@ -21,7 +25,10 @@ import { WhatsappOutboxService } from './whatsapp-outbox';
     WhatsappOutboxService,
     WhatsappWorker,
     WhatsappService,
+    { provide: META_TEMPLATE_API, useClass: GraphTemplateApi },
+    TemplatesService,
+    TemplateStatusScheduler,
   ],
-  exports: [WhatsappService, RedisConnectionProvider, BullMQJobQueue],
+  exports: [WhatsappService, RedisConnectionProvider, BullMQJobQueue, TemplatesService],
 })
 export class WhatsappModule {}

@@ -508,6 +508,15 @@ console.log('# role x endpoint matrix (A29)');
     ['POST   /v1/marketing/ai/next-action', 'y y y y y', { m: 'POST', p: '/v1/marketing/ai/next-action', b: { leadId: nowhere } }],
     ['GET    /v1/leads/:id/score',      'y y y y y', { m: 'GET',   p: `/v1/leads/${nowhere}/score` }],
     ['POST   /v1/leads/scores/recompute', 'y - - - -', { m: 'POST', p: '/v1/leads/scores/recompute' }],
+    ['GET    /v1/whatsapp/templates',   'y y - y -', { m: 'GET',   p: '/v1/whatsapp/templates' }],
+    ['GET    /v1/whatsapp/templates/approved', 'y y y - -', { m: 'GET', p: '/v1/whatsapp/templates/approved' }],
+    ['POST   /v1/whatsapp/templates',   'y - - y -', { m: 'POST',  p: '/v1/whatsapp/templates', b: {} }],
+    ['PATCH  /v1/whatsapp/templates/:id', 'y - - y -', { m: 'PATCH', p: `/v1/whatsapp/templates/${nowhere}`, b: {} }],
+    ['POST   /v1/whatsapp/templates/:id/submit', 'y - - y -', { m: 'POST', p: `/v1/whatsapp/templates/${nowhere}/submit` }],
+    ['DELETE /v1/whatsapp/templates/:id', 'y - - y -', { m: 'DELETE', p: `/v1/whatsapp/templates/${nowhere}` }],
+    ['GET    /v1/inbox',                'y y y - -', { m: 'GET',   p: '/v1/inbox' }],
+    ['GET    /v1/inbox/unread',         'y y y - -', { m: 'GET',   p: '/v1/inbox/unread' }],
+    ['POST   /v1/inbox/:leadId/read',   'y y y - -', { m: 'POST',  p: `/v1/inbox/${nowhere}/read`, b: {} }],
     ['POST   /v1/whatsapp/connect',     'y - - - -', { m: 'POST',  p: '/v1/whatsapp/connect', b: {} }],
     ['POST   /v1/sync/push',            'y y y y y', { m: 'POST',  p: '/v1/sync/push', b: { protocol: 1, deviceId: 'matrix', mutations: [] } }],
   ];
@@ -596,6 +605,108 @@ console.log('# server-enhanced lead score (C22)');
   const stored = await j(`/v1/leads/${id}/score`, { token: users.manager.accessToken });
   ok(stored.status === 200 && stored.body.source === 'nightly' && stored.body.score === live.body.score, 'after that the stored score is served, unchanged');
   ok((await j(`/v1/leads/${id}/score`, { token: users.exec2.accessToken })).status === 403, "a rep cannot read a teammate's lead score");
+}
+
+console.log('# WhatsApp template manager (C14)');
+{
+  const { createHmac } = await import('node:crypto');
+  const mk = users.marketing.accessToken;
+  const draft = { name: 'e2e_diwali_offer', language: 'en', category: 'MARKETING', body: 'Hi {{1}}, our Diwali sale at {{2}} starts today.',
+    footer: 'Reply STOP to opt out', variables: [{ index: 1, field: 'firstName', example: 'Asha' }, { index: 2, field: 'company', example: 'Acme' }] };
+  const created = await j('/v1/whatsapp/templates', { token: mk, method: 'POST', body: draft });
+  ok(created.status === 201 && created.body.status === 'DRAFT', 'marketing saves a template draft');
+  const id = created.body.id;
+  ok((await j('/v1/whatsapp/templates', { token: mk, method: 'POST', body: draft })).status === 409, 'the same name and language twice is refused');
+  ok((await j('/v1/whatsapp/templates', { token: mk, method: 'POST', body: { ...draft, name: 'Diwali Offer' } })).status === 400, 'Meta naming rules are checked');
+  const gap = await j(`/v1/whatsapp/templates/${id}`, { token: mk, method: 'PATCH', body: { ...draft, body: 'Hi {{1}}, see {{3}} today.' } });
+  ok(gap.status === 200, 'a draft can be edited');
+  const bad = await j(`/v1/whatsapp/templates/${id}/submit`, { token: mk, method: 'POST' });
+  ok(bad.status === 400 && bad.body.problems?.some((p) => /no gaps/.test(p)), 'submitting a draft that breaks Meta rules explains why');
+  await j(`/v1/whatsapp/templates/${id}`, { token: mk, method: 'PATCH', body: draft });
+  const nc = await j(`/v1/whatsapp/templates/${id}/submit`, { token: mk, method: 'POST' });
+  ok(nc.status === 409 && nc.body.error === 'whatsapp_not_connected', 'a valid draft needs a connected business account to submit');
+
+  ok((await j('/v1/whatsapp/connect', { token: users.owner.accessToken, method: 'POST',
+    body: { phoneNumberId: 'e2e-tpl-pn', wabaId: 'e2e-waba', accessToken: 'e2e-template-token-0123456789' } })).status === 201, 'the owner connects an account');
+  const status = async (event, reason) => {
+    const raw = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: 'e2e-waba', changes: [{ field: 'message_template_status_update',
+      value: { event, message_template_id: 987654321, message_template_name: 'e2e_diwali_offer', message_template_language: 'en', reason } }] }] });
+    const sig = 'sha256=' + createHmac('sha256', process.env.WA_APP_SECRET ?? 'ci-wa-app-secret').update(raw).digest('hex');
+    return (await fetch(API + '/webhooks/whatsapp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: raw })).status;
+  };
+  const waitFor = async (want) => {
+    for (let i = 0; i < 40; i++) {
+      const t = (await j('/v1/whatsapp/templates', { token: mk })).body.find((x) => x.id === id);
+      if (t?.status === want) return t;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return null;
+  };
+  ok(await status('REJECTED', 'INVALID_FORMAT') === 200, "Meta's review result arrives by webhook");
+  const rejected = await waitFor('REJECTED');
+  ok(rejected?.metaTemplateId === '987654321' && rejected.rejectedReason === 'INVALID_FORMAT' && /format is invalid/.test(rejected.rejectedText ?? ''),
+    "a rejected template shows Meta's reason");
+  const fixed = await j(`/v1/whatsapp/templates/${id}`, { token: mk, method: 'PATCH', body: { ...draft, body: 'Hello {{1}}, the Diwali sale at {{2}} starts today.' } });
+  ok(fixed.status === 200 && fixed.body.status === 'DRAFT' && fixed.body.rejectedReason === null, 'fixing it puts it back to draft');
+  ok((await j(`/v1/whatsapp/templates/${id}`, { token: mk, method: 'PATCH', body: { ...draft, name: 'renamed' } })).status === 409,
+    'but once Meta has seen it, its name and language stay');
+  await status('APPROVED');
+  ok((await waitFor('APPROVED'))?.status === 'APPROVED', 'approval lands too');
+  ok((await j(`/v1/whatsapp/templates/${id}`, { token: mk, method: 'PATCH', body: draft })).status === 409, 'an approved template cannot be edited');
+  const picker = await j('/v1/whatsapp/templates/approved', { token: users.exec1.accessToken });
+  ok(picker.status === 200 && picker.body.some((t) => t.id === id && t.variables.length === 2), 'reps see approved templates, with their variables, to send');
+  const other = await j('/v1/whatsapp/templates', { token: mk, method: 'POST', body: { ...draft, name: 'e2e_throwaway' } });
+  ok((await j(`/v1/whatsapp/templates/${other.body.id}`, { token: mk, method: 'DELETE' })).status === 204, 'an unsent draft can be deleted');
+}
+
+console.log('# conversations and global inbox (C19)');
+{
+  const { createHmac } = await import('node:crypto');
+  const connected = await j('/v1/whatsapp/connect', { token: users.owner.accessToken, method: 'POST',
+    body: { phoneNumberId: 'e2e-inbox-pn', accessToken: 'e2e-inbox-token-0123456789' } });
+  ok(connected.status === 201, 'the owner connects a number for the inbox test');
+  const leadId = randomUUID();
+  await push(users.exec1.accessToken, [mut('leads', leadId, { name: 'Inbox Probe', phone: '+919800011122', stage: 'New', temp: 'Warm',
+    valueMinor: 0, currency: 'INR', tags: [], waOptIn: true, ownerId: users.exec1.user.id })]);
+  const inbound = async (id, text) => {
+    const raw = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: {
+      metadata: { phone_number_id: 'e2e-inbox-pn' }, contacts: [{ profile: { name: 'Inbox Probe' } }],
+      messages: [{ id, from: '919800011122', type: 'text', text: { body: text }, timestamp: String(Math.floor(Date.now() / 1000)) }] } }] }] });
+    const sig = 'sha256=' + createHmac('sha256', process.env.WA_APP_SECRET ?? 'ci-wa-app-secret').update(raw).digest('hex');
+    return (await fetch(API + '/webhooks/whatsapp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: raw })).status;
+  };
+  ok(await inbound('wamid.inbox-1', 'Hi, is the sofa still available?') === 200, 'an inbound message arrives');
+  await new Promise((r) => setTimeout(r, 50));
+  await inbound('wamid.inbox-2', 'And what is the price?');
+  const threadFor = async (u) => (await j('/v1/inbox', { token: users[u].accessToken })).body.threads?.find((t) => t.leadId === leadId);
+  let t;
+  for (let i = 0; i < 40; i++) { t = await threadFor('exec1'); if (t?.unread >= 2) break; await new Promise((r) => setTimeout(r, 250)); }
+  ok(t?.unread === 2 && t.lastMessage.direction === 'in' && t.lastMessage.preview === 'And what is the price?',
+    `the rep's inbox shows the thread, 2 unread, newest message first (${t?.unread})`);
+  ok(t?.windowOpen === true && Date.parse(t.windowClosesAt) > Date.now(), 'with the 24 h reply window open');
+  ok(!(await threadFor('exec2')), "another rep's inbox does not show it");
+  ok(!!(await threadFor('manager')) && !!(await threadFor('owner')), 'their manager and the owner do');
+  const badge = (await j('/v1/inbox/unread', { token: users.exec1.accessToken })).body;
+  ok(badge.threads >= 1 && badge.messages >= 2, `the unread badge counts it (${badge.threads} threads, ${badge.messages} messages)`);
+  const unreadOnly = (await j('/v1/inbox?filter=unread', { token: users.exec1.accessToken })).body.threads;
+  ok(unreadOnly.some((x) => x.leadId === leadId), 'and the unread filter keeps it');
+
+  const read = await j(`/v1/inbox/${leadId}/read`, { token: users.exec1.accessToken, method: 'POST', body: {} });
+  ok(read.status === 200 && !!read.body.lastReadAt, 'the rep marks it read');
+  ok((await threadFor('exec1'))?.unread === 0, 'so it shows 0 unread for them');
+  ok((await threadFor('manager'))?.unread === 2, 'but reading is personal: their manager still sees 2 unread');
+  ok(!(await j('/v1/inbox?filter=unread', { token: users.exec1.accessToken })).body.threads.some((x) => x.leadId === leadId),
+    'and it drops out of the rep\'s unread filter');
+  const back = await j(`/v1/inbox/${leadId}/read`, { token: users.exec1.accessToken, method: 'POST', body: { upTo: '2020-01-01T00:00:00Z' } });
+  ok(back.body.lastReadAt === read.body.lastReadAt, 'a stale read marker never moves it back');
+  ok((await j(`/v1/inbox/${leadId}/read`, { token: users.exec2.accessToken, method: 'POST', body: {} })).status === 403,
+    "a rep cannot touch a teammate's conversation");
+
+  const page1 = (await j('/v1/inbox?limit=1', { token: users.owner.accessToken })).body;
+  ok(page1.threads.length === 1 && typeof page1.nextCursor === 'string', 'the inbox pages');
+  const page2 = (await j(`/v1/inbox?limit=1&cursor=${page1.nextCursor}`, { token: users.owner.accessToken })).body;
+  ok(page2.threads.length <= 1 && page2.threads[0]?.leadId !== page1.threads[0].leadId, 'and the next page carries on without repeats');
+  ok((await j('/v1/inbox?cursor=nonsense', { token: users.owner.accessToken })).status === 400, 'a bad cursor is a 400');
 }
 
 console.log('# protocol negotiation (A19)');
