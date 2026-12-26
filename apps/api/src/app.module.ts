@@ -8,6 +8,7 @@ import { DocsModule } from './docs/docs.module';
 import { LeadsModule } from './leads/leads.module';
 import { MarketingModule } from './marketing/marketing.module';
 import { ScoringModule } from './scoring/scoring.module';
+import { InboxModule } from './inbox/inbox.module';
 import { RecordsModule } from './records/records.module';
 import { SyncModule } from './sync/sync.module';
 import { TenantModule } from './tenant/tenant.module';
@@ -28,7 +29,7 @@ class HealthController {
   imports: [
     LoggerModule.forRoot({ pinoHttp: pinoHttpOptions }),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
-    DbModule, TenantModule, AuthModule, MetricsModule, SyncModule, RecordsModule, LeadsModule, WhatsappModule, MarketingModule, ScoringModule, AuditModule, JobsModule, PushModule, DocsModule,
+    DbModule, TenantModule, AuthModule, MetricsModule, SyncModule, RecordsModule, LeadsModule, WhatsappModule, MarketingModule, ScoringModule, InboxModule, AuditModule, JobsModule, PushModule, DocsModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
