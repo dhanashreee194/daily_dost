@@ -13,6 +13,7 @@ import { SyncModule } from './sync/sync.module';
 import { TenantModule } from './tenant/tenant.module';
 import { WhatsappModule } from './whatsapp/whatsapp.module';
 import { AuditModule } from './audit/audit.module';
+import { JobsModule } from './jobs/jobs.module';
 import { LoggerModule } from 'nestjs-pino';
 import { MetricsModule } from './metrics/metrics.module';
 import { PushModule } from './push/push.module';
@@ -27,7 +28,7 @@ class HealthController {
   imports: [
     LoggerModule.forRoot({ pinoHttp: pinoHttpOptions }),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
-    DbModule, TenantModule, AuthModule, MetricsModule, SyncModule, RecordsModule, LeadsModule, WhatsappModule, MarketingModule, ScoringModule, AuditModule, PushModule, DocsModule,
+    DbModule, TenantModule, AuthModule, MetricsModule, SyncModule, RecordsModule, LeadsModule, WhatsappModule, MarketingModule, ScoringModule, AuditModule, JobsModule, PushModule, DocsModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
